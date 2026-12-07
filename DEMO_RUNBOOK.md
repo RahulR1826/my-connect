@@ -5,7 +5,7 @@
 In PowerShell:
 
 ```powershell
-cd D:\ai-telecaller
+cd D:\myconnect
 npm run dev
 ```
 
@@ -46,7 +46,7 @@ After a backend restart, sessions and transcripts are restored from SQLite, camp
 ## Validation
 
 ```powershell
-cd D:\ai-telecaller
+cd D:\myconnect
 npm test
 npm run build
 ```
@@ -66,7 +66,7 @@ The optional deployed frontend can use `VITE_API_BASE_URL=https://YOUR-TUNNEL/ap
 
 The source includes the inbox. An older running backend keeps the prior ARIA version until restarted. Do not restart during a live call or presentation. When ready, press Ctrl+C in the backend terminal, then run:
 
-    cd D:\ai-telecaller\backend
+    cd D:\myconnect\backend
     node --env-file=.env src/server.js
 
 Refresh the frontend. Open Campaigns and select your campaign. Questions needing answers captures missing business facts from new campaign-linked Browser Studio or Twilio calls. General demo calls without a campaign are not captured.

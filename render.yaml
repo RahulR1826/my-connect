@@ -1,0 +1,29 @@
+# Render blueprint: one web service from the Dockerfile, with a persistent disk for the
+# SQLite database and call recordings. Secrets are set in the Render dashboard (sync: false).
+services:
+  - type: web
+    name: myconnect
+    runtime: docker
+    plan: starter            # persistent disks need a paid instance; on free, data resets on each deploy
+    healthCheckPath: /api/health
+    disk:
+      name: myconnect-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: DEMO_MODE
+        value: "true"
+      - key: LLM_PROVIDER
+        value: groq
+      - key: LLM_MODEL
+        value: openai/gpt-oss-20b
+      - key: LLM_API_KEY
+        sync: false
+      - key: ELEVEN_API_KEY
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_PHONE_NUMBER
+        sync: false

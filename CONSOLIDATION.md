@@ -1,6 +1,6 @@
 # NexusCall project consolidation
 
-The active project is `D:\ai-telecaller`, containing `frontend` and `backend`. Start it from this root with `npm run dev`.
+The active project is `D:\myconnect`, containing `frontend` and `backend`. Start it from this root with `npm run dev`.
 
 The original `D:\ai-telecaller-frontend` and `D:\ai-telecaller-backend` folders are preserved unchanged as backups. They are not required to run the active app.
 

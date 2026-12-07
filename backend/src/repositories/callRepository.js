@@ -1,0 +1,216 @@
+// Calls, dispositions and recordings.
+//
+// Rule 8: a human call that ends is 'awaiting_disposition' until its employee submits one.
+// Rule 9: the disposition writes the call outcome, lead status, timeline and follow-up into the CRM.
+// Rules 5–7: every answered call gets a recording; only administrators can play it.
+import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import path from 'node:path';
+import { dbPath, getDb, newId, nowIso, tx } from '../db/index.js';
+import { isAdmin, scopeWhere } from '../auth/scope.js';
+import { httpError, notFound } from '../utils/httpError.js';
+import { DISPOSITION_VALUES, dispositionByValue, nextLeadStatus } from '../domain/dispositions.js';
+import { addInteraction, recomputeNextFollowUp } from './leadRepository.js';
+
+export const CALL_COLS = { branch: 'c.branch_id', team: 'c.team_id', owner: 'c.employee_id' };
+const CLOSED = ['converted', 'lost', 'dnd'];
+
+const SELECT = `SELECT c.*, l.name AS lead_name, l.company AS lead_company, l.status AS lead_status, l.priority AS lead_priority,
+    u.name AS employee_name, b.name AS branch_name, b.code AS branch_code,
+    r.id AS recording_id, r.duration_sec AS recording_duration, r.size_bytes AS recording_size, r.qa_status, r.qa_score
+  FROM calls c
+  LEFT JOIN leads l ON l.id = c.lead_id
+  LEFT JOIN users u ON u.id = c.employee_id
+  LEFT JOIN branches b ON b.id = c.branch_id
+  LEFT JOIN call_recordings r ON r.call_id = c.id`;
+
+/** Public shape of a call. Recording details only for administrators (Rule 6). */
+export function mapCall(r, { admin = false } = {}) {
+  if (!r) return null;
+  const out = {
+    id: r.id, direction: r.direction, mode: r.mode, provider: r.provider, status: r.status,
+    dispositionStatus: r.disposition_status, disposition: r.disposition, dispositionNotes: r.disposition_notes,
+    suggestedDisposition: r.ai_suggested_disposition || null,
+    customerPhone: r.customer_phone, centralNumber: r.central_number_used,
+    leadId: r.lead_id, leadName: r.lead_name || null, leadCompany: r.lead_company || null, leadStatus: r.lead_status || null, leadPriority: r.lead_priority || null,
+    branchId: r.branch_id, branchName: r.branch_name || null, branchCode: r.branch_code || null, teamId: r.team_id,
+    employeeId: r.employee_id, employeeName: r.employee_name || null, extension: r.extension, dialedExtension: r.dialed_extension,
+    durationSec: r.duration_sec, ringSec: r.ring_sec, transferredFromCallId: r.transferred_from_call_id,
+    aiSummary: r.ai_summary || null, aiSentiment: r.ai_sentiment || null,
+    qa: r.qa_status ? { status: r.qa_status, score: r.qa_score ?? null } : null,
+    startedAt: r.started_at, answeredAt: r.answered_at, endedAt: r.ended_at,
+  };
+  if (admin) out.recording = r.recording_id ? { id: r.recording_id, durationSec: r.recording_duration, sizeBytes: r.recording_size, qaStatus: r.qa_status, qaScore: r.qa_score } : null;
+  return out;
+}
+
+/** Internal read (no scope): used by the live call engine for events sent to the people on the call. */
+export function callView(id, db = getDb()) {
+  return mapCall(db.prepare(`${SELECT} WHERE c.id = ?`).get(id));
+}
+
+export function listCalls(scope, f = {}, { pageSize = 25, offset = 0 } = {}) {
+  const w = scopeWhere(scope, CALL_COLS);
+  const where = [w.sql]; const params = [...w.params];
+  if (f.direction) { where.push('c.direction = ?'); params.push(f.direction); }
+  if (f.status) { where.push('c.status = ?'); params.push(f.status); }
+  if (f.employeeId) { where.push('c.employee_id = ?'); params.push(f.employeeId); }
+  if (f.leadId) { where.push('c.lead_id = ?'); params.push(f.leadId); }
+  if (f.disposition) { where.push('c.disposition = ?'); params.push(f.disposition); }
+  if (f.from) { where.push('c.started_at >= ?'); params.push(f.from); }
+  if (f.to) { where.push('c.started_at < ?'); params.push(f.to); }
+  if (f.recorded) where.push('r.id IS NOT NULL');
+  if (f.q) {
+    where.push('(l.name LIKE ? OR c.customer_phone LIKE ? OR u.name LIKE ? OR c.extension = ?)');
+    const like = `%${f.q.replace(/[%_]/g, '')}%`;
+    params.push(like, like, like, f.q);
+  }
+  const db = getDb();
+  const sql = where.join(' AND ');
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM calls c LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id LEFT JOIN call_recordings r ON r.call_id = c.id WHERE ${sql}`).get(...params).n;
+  const rows = db.prepare(`${SELECT} WHERE ${sql} ORDER BY c.started_at DESC LIMIT ? OFFSET ?`).all(...params, pageSize, offset);
+  return { items: rows.map(r => mapCall(r, { admin: isAdmin(scope) })), total };
+}
+
+export function getCall(scope, id) {
+  const w = scopeWhere(scope, CALL_COLS);
+  const row = getDb().prepare(`${SELECT} WHERE c.id = ? AND ${w.sql}`).get(id, ...w.params);
+  if (!row) throw notFound('Call');
+  return mapCall(row, { admin: isAdmin(scope) });
+}
+
+export function pendingDispositions(userId) {
+  return getDb().prepare(`${SELECT} WHERE c.employee_id = ? AND c.disposition_status = 'awaiting_disposition' ORDER BY c.ended_at`)
+    .all(userId).map(r => mapCall(r));
+}
+
+export const hasPendingDisposition = (userId, db = getDb()) =>
+  Boolean(db.prepare(`SELECT 1 FROM calls WHERE employee_id = ? AND disposition_status = 'awaiting_disposition' LIMIT 1`).get(userId));
+
+/** Find or create the CRM lead for a call that has none (an unknown caller or a manually dialled number). */
+export function ensureLeadForCall(db, call, { owner, name }) {
+  if (call.lead_id) return db.prepare('SELECT * FROM leads WHERE id = ?').get(call.lead_id);
+  const branchId = call.branch_id || owner?.branch_id;
+  if (!branchId) return null;
+  let lead = db.prepare('SELECT * FROM leads WHERE branch_id = ? AND phone = ?').get(branchId, call.customer_phone);
+  if (!lead) {
+    const id = newId(); const now = nowIso();
+    const assignee = owner && owner.branch_id === branchId && ['employee', 'team_leader'].includes(owner.role) ? owner : null;
+    db.prepare(`INSERT INTO leads (id, branch_id, team_id, assigned_to, name, phone, source, status, priority, created_by, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, 'new', 'warm', ?, ?, ?)`).run(
+      id, branchId, assignee?.team_id || null, assignee?.id || null,
+      name || `Caller ${call.customer_phone}`, call.customer_phone,
+      call.direction === 'inbound' ? 'inbound_call' : 'manual', owner?.id || null, now, now);
+    lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(id);
+  }
+  db.prepare('UPDATE calls SET lead_id = ?, branch_id = COALESCE(branch_id, ?) WHERE id = ?').run(lead.id, lead.branch_id, call.id);
+  return lead;
+}
+
+/** A follow-up created by the system (missed calls), not by a signed-in user. */
+export function systemFollowUp(db, { lead, employee, callId, purpose, scheduledAt = nowIso() }) {
+  if (!lead || !employee || CLOSED.includes(lead.status) || employee.branch_id !== lead.branch_id) return null;
+  const id = newId();
+  db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(id, lead.id, lead.branch_id, employee.team_id, employee.id, callId, scheduledAt, purpose, nowIso());
+  recomputeNextFollowUp(db, lead.id);
+  return id;
+}
+
+/**
+ * Rule 8 + 9: the employee records what happened; the CRM is updated in one transaction.
+ * Returns { call, lead, followUpId, remaining } where remaining = dispositions still pending.
+ */
+export function submitDisposition(user, id, input) {
+  const db = getDb();
+  return tx(() => {
+    const call = db.prepare('SELECT * FROM calls WHERE id = ?').get(id);
+    if (!call || call.employee_id !== user.id) throw notFound('Call');
+    if (call.disposition_status !== 'awaiting_disposition') throw httpError(409, 'This call already has a disposition', 'ALREADY_DISPOSED');
+
+    const value = input.disposition;
+    if (!DISPOSITION_VALUES.includes(value)) throw httpError(400, 'Choose what happened on the call');
+    const def = dispositionByValue[value];
+    const answered = Boolean(call.answered_at);
+    if (def.connected && !answered) throw httpError(400, `"${def.label}" needs a call that was answered. Choose no answer, busy or switched off.`);
+    if (!def.connected && answered) throw httpError(400, `The customer answered this call, so "${def.label}" does not apply.`);
+    if (def.requiresFollowUp && !input.followUpAt) throw httpError(400, 'Pick when to call the customer back');
+    if (input.followUpAt && new Date(input.followUpAt).getTime() < Date.now() - 60000) throw httpError(400, 'The follow-up time must be in the future');
+
+    const owner = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+    const lead = ensureLeadForCall(db, call, { owner, name: input.leadName });
+    const now = nowIso();
+    db.prepare(`UPDATE calls SET disposition = ?, disposition_notes = ?, disposition_status = 'done' WHERE id = ?`).run(value, input.notes || null, id);
+
+    let followUpId = null;
+    let nextStatus = null;
+    if (lead) {
+      nextStatus = nextLeadStatus(lead.status, value);
+      if (input.followUpAt && CLOSED.includes(nextStatus)) throw httpError(400, `A follow-up can't be scheduled for a lead marked ${nextStatus === 'dnd' ? 'do not call' : nextStatus}`);
+      db.prepare('UPDATE leads SET status = ?, last_call_at = ?, updated_at = ? WHERE id = ?').run(nextStatus, call.started_at, now, lead.id);
+      addInteraction(db, {
+        leadId: lead.id, branchId: lead.branch_id, employeeId: user.id, callId: id,
+        type: call.direction === 'inbound' ? 'inbound_call' : 'outbound_call', disposition: value,
+        notes: input.notes || null,
+      });
+      // A connected call fulfils the employee's callbacks that were due for this lead.
+      if (answered) {
+        db.prepare(`UPDATE follow_ups SET status = 'completed', outcome = ?, completed_at = ? WHERE lead_id = ? AND employee_id = ? AND status = 'pending' AND scheduled_at <= ?`)
+          .run(`Called: ${def.label}`, now, lead.id, user.id, new Date(Date.now() + 2 * 3600000).toISOString());
+      }
+      if (CLOSED.includes(nextStatus)) {
+        db.prepare(`UPDATE follow_ups SET status = 'canceled', outcome = ?, completed_at = ? WHERE lead_id = ? AND status = 'pending'`).run(`Lead closed: ${def.label}`, now, lead.id);
+      }
+      if (input.followUpAt) {
+        followUpId = newId();
+        db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(followUpId, lead.id, lead.branch_id, owner.branch_id === lead.branch_id ? owner.team_id : lead.team_id,
+          owner.branch_id === lead.branch_id ? owner.id : lead.assigned_to, id, input.followUpAt, input.followUpPurpose || def.label, user.id, now);
+      }
+      recomputeNextFollowUp(db, lead.id);
+    }
+    const remaining = db.prepare(`SELECT COUNT(*) AS n FROM calls WHERE employee_id = ? AND disposition_status = 'awaiting_disposition'`).get(user.id).n;
+    return { call: callView(id, db), leadId: lead?.id || null, leadStatus: nextStatus, followUpId, remaining };
+  });
+}
+
+// ── Recordings ───────────────────────────────────────────────────────────────
+const RECORDING_TYPES = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
+export const MAX_RECORDING_BYTES = 40 * 1024 * 1024;
+
+export function recordingsDir() {
+  return process.env.RECORDINGS_DIR || path.join(path.dirname(dbPath()), 'recordings');
+}
+
+/** Rule 5: the employee's softphone uploads the recording of every answered call automatically. */
+export function saveRecording(user, callId, file) {
+  const db = getDb();
+  const call = db.prepare('SELECT * FROM calls WHERE id = ?').get(callId);
+  if (!call || call.employee_id !== user.id) throw notFound('Call');
+  if (!call.answered_at) throw httpError(409, 'Only answered calls are recorded');
+  if (db.prepare('SELECT 1 FROM call_recordings WHERE call_id = ?').get(callId)) throw httpError(409, 'This call already has a recording');
+  if (!file?.buffer?.length) throw httpError(400, 'The recording is empty');
+  const mime = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
+  const ext = RECORDING_TYPES[mime];
+  if (!ext) throw httpError(400, 'Recordings must be WebM, Ogg, MP4, MP3 or WAV audio');
+
+  const dir = recordingsDir();
+  mkdirSync(dir, { recursive: true });
+  const key = `${callId}.${ext}`;
+  writeFileSync(path.join(dir, key), file.buffer);
+  const id = newId();
+  db.prepare(`INSERT INTO call_recordings (id, call_id, branch_id, employee_id, storage_key, mime_type, size_bytes, duration_sec, qa_status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`).run(id, callId, call.branch_id, call.employee_id, key, mime, file.buffer.length, call.duration_sec, nowIso());
+  return { id, callId, sizeBytes: file.buffer.length, mimeType: mime };
+}
+
+/** Rule 7: callers must already have checked the role; this enforces the branch (404 outside it). */
+export function recordingForPlayback(scope, callId) {
+  const w = scopeWhere(scope, CALL_COLS);
+  const row = getDb().prepare(`SELECT r.*, c.branch_id AS call_branch, l.name AS lead_name, u.name AS employee_name
+    FROM call_recordings r JOIN calls c ON c.id = r.call_id LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id
+    WHERE r.call_id = ? AND ${w.sql}`).get(callId, ...w.params);
+  if (!row) throw notFound('Recording');
+  const file = path.join(recordingsDir(), path.basename(row.storage_key));
+  if (!existsSync(file)) throw notFound('Recording file');
+  return { ...row, file };
+}

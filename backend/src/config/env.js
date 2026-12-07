@@ -48,7 +48,7 @@ export const config = {
   },
 
   // Public HTTPS URL Twilio uses to reach this backend. Leave empty to open an ngrok tunnel automatically.
-  publicUrl: (process.env.PUBLIC_URL || '').replace(/\/$/, ''),
+  publicUrl: (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').replace(/\/$/, ''),
   ngrokAuthtoken: process.env.NGROK_AUTHTOKEN || '',
 
   firebase: {

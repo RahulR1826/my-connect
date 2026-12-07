@@ -5,16 +5,21 @@ import { logger } from './utils/logger.js';
 import { startTunnel } from './services/tunnelService.js';
 import { startCampaignWorker } from './services/campaignService.js';
 import { reconcilePhoneCalls } from './services/phoneCallService.js';
+import { attachRealtime } from './telephony/socket.js';
+import { markMissedFollowUps } from './repositories/followUpRepository.js';
 
 bootstrap().then(async(app) => {
   await recoverCallbacks();
   const server = app.listen(config.port, () => {
-    logger.info(`NexusCall backend running on http://localhost:${config.port}`);
+    logger.info(`MY CONNECT backend running on http://localhost:${config.port}`);
     startTunnel(config.port);
     startCampaignWorker();
     startCallbackWorker();
     setInterval(reconcilePhoneCalls, 5000).unref();
+    setInterval(() => { try { markMissedFollowUps(); } catch (e) { logger.warn(`Follow-up sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
   });
+
+  attachRealtime(server);
 
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {

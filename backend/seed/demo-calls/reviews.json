@@ -1,0 +1,292 @@
+[
+  {
+    "file": "priya-callback.wav",
+    "employee": "priya",
+    "employeeName": "Priya Raman",
+    "branch": "Chennai HQ",
+    "direction": "outbound",
+    "disposition": "callback_requested",
+    "durationSec": 51,
+    "transcript": "Good morning, this is Priya calling from MyConnect. Is this a good time to talk for two minutes? Yes, go ahead. What is it about? You filled in our form about telecalling software. How many people make calls in your team today? Around 20. But the price you quoted last time felt high for us. I understand. For 20 users the annual plan comes to about 800 rupees per user a month, and call recording and reports are included at no extra cost. That is better than I expected. I need to check with my director first. Of course. Shall I call you back on Friday at 11 in the morning, after you have spoken with your director? Friday at 11 is fine. Please email me the proposal before that. I will email the proposal today. Thank you for your time, and have a good day.",
+    "summary": "The customer expressed that the price seemed high and wanted to discuss with their director. Priya offered a clear pricing of ₹800 per user per month for 20 users, including call recording and reports, and agreed to send a proposal via email. The next step is a callback on Friday at 11 am after the customer consults their director.",
+    "sentiment": "neutral",
+    "checks": [
+      {
+        "key": "greeting",
+        "label": "Greeted and introduced themselves and the company",
+        "result": "pass",
+        "note": "Priya greeted and introduced herself and the company"
+      },
+      {
+        "key": "need",
+        "label": "Understood what the customer needs",
+        "result": "pass",
+        "note": "Customer’s need for pricing and clarification was understood"
+      },
+      {
+        "key": "explanation",
+        "label": "Explained clearly and accurately",
+        "result": "pass",
+        "note": "Clear pricing and features explained"
+      },
+      {
+        "key": "objections",
+        "label": "Handled questions and objections",
+        "result": "pass",
+        "note": "Customer’s price concern was addressed"
+      },
+      {
+        "key": "next_step",
+        "label": "Agreed a clear next step",
+        "result": "pass",
+        "note": "Callback scheduled for Friday 11 am"
+      },
+      {
+        "key": "close",
+        "label": "Closed the call politely",
+        "result": "pass",
+        "note": "Call closed politely"
+      },
+      {
+        "key": "compliance",
+        "label": "No false promises, pressure or ignored opt-outs",
+        "result": "pass",
+        "note": "No false promises or pressure"
+      }
+    ],
+    "coaching": "Great job explaining the pricing clearly. Next time, confirm the customer’s preferred method of receiving the proposal (email or call) to avoid any follow‑up confusion.",
+    "score": 100
+  },
+  {
+    "file": "divya-pushy.wav",
+    "employee": "divya",
+    "employeeName": "Divya Menon",
+    "branch": "Chennai HQ",
+    "direction": "outbound",
+    "disposition": "not_interested",
+    "durationSec": 35,
+    "transcript": "Hello, you need our software. It will double your sales, guaranteed. Sorry, who is this? My Connect. Everybody is buying it this week. If you sign today I can give you 50% off, but only today. I have not even seen what it does. Can you send me some details? Details are not needed, it works for everyone. Just say yes and I will send the invoice. No, I am not interested in buying like this. You will regret it. Okay, bye.",
+    "summary": "The customer expressed a desire for more information about the software but ultimately declined to purchase. No agreement on a next step was made.",
+    "sentiment": "negative",
+    "checks": [
+      {
+        "key": "greeting",
+        "label": "Greeted and introduced themselves and the company",
+        "result": "pass",
+        "note": "Employee said \"Hello\" and introduced \"My Connect.\""
+      },
+      {
+        "key": "need",
+        "label": "Understood what the customer needs",
+        "result": "fail",
+        "note": "Employee did not ask about the customer’s specific needs."
+      },
+      {
+        "key": "explanation",
+        "label": "Explained clearly and accurately",
+        "result": "fail",
+        "note": "Employee made vague claims and did not explain the product clearly."
+      },
+      {
+        "key": "objections",
+        "label": "Handled questions and objections",
+        "result": "fail",
+        "note": "Employee ignored the customer’s request for details and did not address objections."
+      },
+      {
+        "key": "next_step",
+        "label": "Agreed a clear next step",
+        "result": "fail",
+        "note": "No clear next step was agreed upon."
+      },
+      {
+        "key": "close",
+        "label": "Closed the call politely",
+        "result": "pass",
+        "note": "Employee ended with \"Okay, bye.\""
+      },
+      {
+        "key": "compliance",
+        "label": "No false promises, pressure or ignored opt-outs",
+        "result": "fail",
+        "note": "Employee made a guaranteed claim that is likely false and pressured the customer."
+      }
+    ],
+    "coaching": "Ask the customer about their specific needs before pitching, provide clear and accurate product details, and respond to objections calmly instead of pushing for a sale.",
+    "score": 15
+  },
+  {
+    "file": "karthik-support.wav",
+    "employee": "karthik",
+    "employeeName": "Karthik Subramanian",
+    "branch": "Chennai HQ",
+    "direction": "inbound",
+    "disposition": "information_shared",
+    "durationSec": 54,
+    "transcript": "Thank you for calling my Connect support, this is Karthik. How can I help you today? Our call reports have not been downloading since yesterday and my manager needs them this evening. This is very frustrating. I am sorry about the trouble. May I ask which report you are trying to download, and whether it is Excel or PDF? The agent performance report, in Excel. Thank you. Yesterday we changed the date filter. If the custom range ends before it starts, the download button stays disabled. Could you check the dates on your screen? Oh, I see. The first day was after the last day. Now it is downloading. Wonderful. I will also note this so we show a clearer message. Is there anything else I can help with? No, that solves it. Thank you, Karthik. You are welcome. Have a good evening.",
+    "summary": "The customer called to report that agent performance reports were not downloading; Karthik identified a date filter issue and guided the customer to correct it, after which the report downloaded successfully. No further action was agreed upon.",
+    "sentiment": "positive",
+    "checks": [
+      {
+        "key": "greeting",
+        "label": "Greeted and introduced themselves and the company",
+        "result": "pass",
+        "note": "Karthik greeted and introduced himself"
+      },
+      {
+        "key": "need",
+        "label": "Understood what the customer needs",
+        "result": "pass",
+        "note": "Karthik asked which report and format"
+      },
+      {
+        "key": "explanation",
+        "label": "Explained clearly and accurately",
+        "result": "pass",
+        "note": "Karthik explained the date filter issue"
+      },
+      {
+        "key": "objections",
+        "label": "Handled questions and objections",
+        "result": "na",
+        "note": "no objections raised"
+      },
+      {
+        "key": "next_step",
+        "label": "Agreed a clear next step",
+        "result": "pass",
+        "note": "Karthik offered to note the issue for clearer messaging"
+      },
+      {
+        "key": "close",
+        "label": "Closed the call politely",
+        "result": "pass",
+        "note": "Karthik closed politely"
+      },
+      {
+        "key": "compliance",
+        "label": "No false promises, pressure or ignored opt-outs",
+        "result": "pass",
+        "note": "no false promises or pressure"
+      }
+    ],
+    "coaching": "Great job diagnosing the issue quickly. Next time, confirm the exact date range the customer is using before suggesting a fix to avoid any confusion.",
+    "score": 100
+  },
+  {
+    "file": "rohan-converted.wav",
+    "employee": "rohan",
+    "employeeName": "Rohan Shetty",
+    "branch": "Bengaluru Branch",
+    "direction": "outbound",
+    "disposition": "converted",
+    "durationSec": 51,
+    "transcript": "Hello, this is Rohan from MyConnect, Bengaluru. I am calling about the demo you attended on Monday. Yes, hello Rohan. My team liked the demo. Glad to hear it. Last time you asked whether two branches could share the same central numbers. They can, and each branch only sees its own calls and leads. That was our main concern. What about training for the team? Training is included. We run a two-hour online session for your callers in the first week. Then let us go ahead with 15 users from next month. Excellent. I will send the order form and invoice to your email today, and our onboarding team will call you on Wednesday to schedule the training. Perfect. Thank you. Thank you for choosing my Connect. Have a great day.",
+    "summary": "The customer, a team from Bengaluru, wanted confirmation that two branches could share central numbers and training for their callers. Rohan confirmed this and agreed to onboard 15 users next month, promising to send an order form and invoice today and that the onboarding team would call on Wednesday to schedule training.",
+    "sentiment": "positive",
+    "checks": [
+      {
+        "key": "greeting",
+        "label": "Greeted and introduced themselves and the company",
+        "result": "pass",
+        "note": "Rohan greeted and introduced himself and the company"
+      },
+      {
+        "key": "need",
+        "label": "Understood what the customer needs",
+        "result": "pass",
+        "note": "Rohan addressed the branch sharing and training needs"
+      },
+      {
+        "key": "explanation",
+        "label": "Explained clearly and accurately",
+        "result": "pass",
+        "note": "Clear explanation of shared numbers and training"
+      },
+      {
+        "key": "objections",
+        "label": "Handled questions and objections",
+        "result": "pass",
+        "note": "Customer had no objections"
+      },
+      {
+        "key": "next_step",
+        "label": "Agreed a clear next step",
+        "result": "pass",
+        "note": "Agreed on order form, invoice, and Wednesday training call"
+      },
+      {
+        "key": "close",
+        "label": "Closed the call politely",
+        "result": "pass",
+        "note": "Call closed politely with thanks"
+      },
+      {
+        "key": "compliance",
+        "label": "No false promises, pressure or ignored opt-outs",
+        "result": "pass",
+        "note": "No false promises or pressure"
+      }
+    ],
+    "coaching": "Great job confirming the customer’s concerns and outlining next steps. For future calls, try to confirm the exact number of users upfront to avoid any follow‑up clarification.",
+    "score": 100
+  },
+  {
+    "file": "deepa-dnd.wav",
+    "employee": "deepa",
+    "employeeName": "Deepa Sundar",
+    "branch": "Coimbatore Branch",
+    "direction": "outbound",
+    "disposition": "dnd_requested",
+    "durationSec": 28,
+    "transcript": "Good afternoon, this is Deepa from MyConnect, Coimbatore. Am I speaking with the office manager? Yes. Look, this is the third call this month. Please do not call this number again. I am sorry for the trouble. I will remove your number from our calling list right now, and you will not receive further calls from us. Thank you. That is all I wanted. Understood. Thank you for letting me know, and have a good day.",
+    "summary": "The customer requested to be removed from the calling list after receiving multiple calls. Deepa confirmed the removal and assured no further calls would be made. The call was closed with a polite farewell.",
+    "sentiment": "negative",
+    "checks": [
+      {
+        "key": "greeting",
+        "label": "Greeted and introduced themselves and the company",
+        "result": "pass",
+        "note": "Deepa greeted and introduced herself and the company"
+      },
+      {
+        "key": "need",
+        "label": "Understood what the customer needs",
+        "result": "pass",
+        "note": "Customer’s request to stop calls was identified"
+      },
+      {
+        "key": "explanation",
+        "label": "Explained clearly and accurately",
+        "result": "pass",
+        "note": "Deepa explained removal of number"
+      },
+      {
+        "key": "objections",
+        "label": "Handled questions and objections",
+        "result": "na",
+        "note": "No objections were raised"
+      },
+      {
+        "key": "next_step",
+        "label": "Agreed a clear next step",
+        "result": "pass",
+        "note": "Removal of number agreed"
+      },
+      {
+        "key": "close",
+        "label": "Closed the call politely",
+        "result": "pass",
+        "note": "Call closed politely"
+      },
+      {
+        "key": "compliance",
+        "label": "No false promises, pressure or ignored opt-outs",
+        "result": "pass",
+        "note": "No false promises or pressure"
+      }
+    ],
+    "coaching": "",
+    "score": 100
+  }
+]

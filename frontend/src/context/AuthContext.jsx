@@ -1,11 +1,30 @@
-import {createContext,useContext,useEffect,useState} from 'react';
-import api from '../services/api';
-const AuthContext=createContext(null);
-export function AuthProvider({children}){
-  const [user,setUser]=useState(null),[loading,setLoading]=useState(true);
-  useEffect(()=>{api.get('/auth/me').then(r=>setUser(r.data.user)).catch(()=>setUser(null)).finally(()=>setLoading(false));const expired=()=>setUser(null);window.addEventListener('voiceiq:unauthorized',expired);return()=>window.removeEventListener('voiceiq:unauthorized',expired);},[]);
-  const login=async(form,setup=false)=>{const {data}=await api.post(setup?'/auth/setup':'/auth/login',form);setUser(data.user);return data.user;};
-  const logout=async()=>{await api.post('/auth/logout');setUser(null);};
-  return <AuthContext.Provider value={{user,loading,login,logout}}>{children}</AuthContext.Provider>;
+import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { auth } from '../mc/api';
+
+const AuthContext = createContext(null);
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  const refresh = useCallback(() => auth.me().then(d => { setUser(d.user); return d.user; }), []);
+
+  useEffect(() => {
+    refresh().catch(() => setUser(null)).finally(() => setLoading(false));
+    const expired = () => setUser(null);
+    window.addEventListener('voiceiq:unauthorized', expired);
+    return () => window.removeEventListener('voiceiq:unauthorized', expired);
+  }, [refresh]);
+
+  const login = async (email, password) => {
+    const d = await auth.login(email, password);
+    setUser(d.user);
+    return d.user;
+  };
+  const logout = async () => { try { await auth.logout(); } finally { setUser(null); } };
+  const patchUser = patch => setUser(u => (u ? { ...u, ...patch } : u));
+
+  return <AuthContext.Provider value={{ user, loading, login, logout, refresh, patchUser }}>{children}</AuthContext.Provider>;
 }
-export const useAuth=()=>useContext(AuthContext);
+
+export const useAuth = () => useContext(AuthContext);

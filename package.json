@@ -1,15 +1,18 @@
 {
-  "name": "nexuscall-ai-telecaller",
+  "name": "myconnect",
   "version": "2.0.0",
-  "description": "NexusCall — AI-powered sales telecalling platform",
+  "description": "MY CONNECT: enterprise telecalling ERP and CRM",
   "private": true,
   "scripts": {
     "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"blue,cyan\" \"npm run dev:backend\" \"npm run dev:frontend\"",
-    "dev:backend": "cd backend && node --env-file=.env src/server.js",
+    "dev:backend": "cd backend && node --env-file-if-exists=.env src/server.js",
     "dev:frontend": "cd frontend && npx vite",
-    "test": "cd backend && node tests/api.test.js && cd ../frontend && node tests/voice.test.mjs",
+    "test": "cd backend && node --test tests/erp.test.js tests/calling.test.js tests/reports.test.js tests/ai.test.js && node tests/api.test.js && cd ../frontend && node tests/voice.test.mjs",
+    "test:erp": "cd backend && node --test --test-reporter=spec tests/erp.test.js",
     "build": "cd frontend && npx vite build",
-    "install:all": "cd backend && npm install && cd ../frontend && npm install"
+    "install:all": "cd backend && npm install && cd ../frontend && npm install",
+    "test:calls": "cd backend && node --test tests/calling.test.js",
+    "start": "cd backend && node --env-file-if-exists=.env src/server.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

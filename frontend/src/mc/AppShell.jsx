@@ -1,0 +1,146 @@
+import { useEffect, useState } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import {
+  AudioLines, Building2, Disc3, FileBarChart, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone,
+  PhoneIncoming, PhoneOutgoing, ScrollText, Settings2, Sparkles, Users, Waypoints,
+} from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
+import { auth, errorMessage, telephony } from './api';
+import { AGENT_LABEL, PROVIDER_LABEL, ROLE_LABEL, initials, phone } from './format';
+import { ToastProvider, useToast } from './ui';
+import { SoftphoneProvider } from './softphone/SoftphoneContext';
+import SoftphoneDock from './softphone/SoftphoneDock';
+import DispositionGate from './softphone/DispositionModal';
+
+/** Navigation per role. Only built features appear; reports included. */
+export function navFor(role) {
+  const overview = { to: '/dashboard', label: role === 'employee' ? 'My day' : 'Overview', icon: LayoutDashboard };
+  const leads = { to: '/leads', label: role === 'employee' ? 'My leads' : 'Leads', icon: ClipboardList };
+  const followUps = { to: '/follow-ups', label: 'Follow-ups', icon: CalendarClock };
+  const callLog = { to: '/calls', label: role === 'employee' ? 'My calls' : 'Calls', icon: PhoneCall };
+  const recordings = { to: '/recordings', label: 'Recordings', icon: Disc3 };
+  const reportsNav = { to: '/reports', label: role === 'employee' ? 'My reports' : 'Reports', icon: FileBarChart };
+  switch (role) {
+    case 'super_admin':
+      return [
+        { items: [overview, leads, followUps, callLog, recordings, reportsNav] },
+        { group: 'Organisation', items: [
+          { to: '/branches', label: 'Branches', icon: Building2 },
+          { to: '/people', label: 'People & extensions', icon: Users },
+          { to: '/telephony', label: 'Central telephony', icon: Waypoints },
+          { to: '/audit', label: 'Audit log', icon: ScrollText },
+        ] },
+        { group: 'AI studio', items: [
+          { to: '/ai/campaigns', label: 'AI campaigns', icon: Megaphone },
+          { to: '/ai/voice', label: 'Voice agent', icon: AudioLines },
+          { to: '/ai/insights', label: 'AI insights', icon: Sparkles },
+        ] },
+      ];
+    case 'branch_admin':
+      return [
+        { items: [overview, leads, { to: '/leads/import', label: 'Import leads', icon: FileUp }, followUps, callLog, recordings, reportsNav] },
+        { group: 'Branch', items: [
+          { to: '/people', label: 'People & teams', icon: Users },
+          { to: '/audit', label: 'Audit log', icon: ScrollText },
+        ] },
+      ];
+    case 'team_leader':
+      return [{ items: [overview, leads, followUps, callLog, reportsNav, { to: '/people', label: 'My team', icon: Users }] }];
+    default:
+      return [{ items: [overview, leads, followUps, callLog, reportsNav] }];
+  }
+}
+
+export default function AppShell() {
+  return <ToastProvider><SoftphoneProvider><Shell /></SoftphoneProvider></ToastProvider>;
+}
+
+function Shell() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [open, setOpen] = useState(false);
+  useEffect(() => setOpen(false), [location.pathname]);
+
+  const orgLabel = user.role === 'super_admin' ? 'All branches' : user.branch?.name;
+  const subLabel = user.role === 'super_admin' ? 'Organisation-wide' : [user.team?.name, user.branch?.code].filter(Boolean).join(', ');
+
+  return (
+    <div className="mc-root mc-app">
+      {open && <div className="mc-scrim" onClick={() => setOpen(false)} />}
+      <aside className={`mc-side ${open ? 'is-open' : ''}`} aria-label="Main navigation">
+        <div className="mc-side-brand"><span className="mc-logo"><Waypoints size={17} /></span>MY CONNECT</div>
+        <div className="mc-side-org"><strong>{orgLabel}</strong>{subLabel}</div>
+        <nav className="mc-nav">
+          {navFor(user.role).map((section, i) => (
+            <div key={i} style={{ display: 'contents' }}>
+              {section.group && <div className="mc-nav-group">{section.group}</div>}
+              {section.items.map(({ to, label, icon: Icon }) => (
+                <NavLink key={to} to={to} className={({ isActive }) => {
+                  const p = location.pathname;
+                  const active = to === '/leads' ? p === '/leads' || (p.startsWith('/leads/') && p !== '/leads/import') : isActive;
+                  return active ? 'is-active' : '';
+                }}>
+                  <Icon size={17} /><span>{label}</span>
+                </NavLink>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className="mc-side-foot">
+          <span className="mc-avatar">{initials(user.name)}</span>
+          <div className="mc-who"><strong>{user.name}</strong><span>{ROLE_LABEL[user.role]}</span></div>
+          <button title="Account settings" aria-label="Account settings" onClick={() => navigate('/account')}><Settings2 size={16} /></button>
+          <button title="Sign out" aria-label="Sign out" onClick={async () => { await logout(); navigate('/login'); }}><LogOut size={16} /></button>
+        </div>
+      </aside>
+      <div className="mc-main">
+        <TrunkBar onMenu={() => setOpen(true)} />
+        <main className="mc-content"><Outlet /></main>
+      </div>
+      <SoftphoneDock />
+      <DispositionGate />
+    </div>
+  );
+}
+
+function TrunkBar({ onMenu }) {
+  const { user, patchUser } = useAuth();
+  const toast = useToast();
+  const [numbers, setNumbers] = useState(null);
+  useEffect(() => { telephony.numbers().then(d => setNumbers(d.numbers)).catch(() => {}); }, []);
+
+  const setStatus = async status => {
+    const prev = user.agentStatus;
+    patchUser({ agentStatus: status });
+    try { await auth.setAgentStatus(status); toast(`You are now ${AGENT_LABEL[status].toLowerCase()}`); }
+    catch (e) { patchUser({ agentStatus: prev }); toast(errorMessage(e), 'error'); }
+  };
+  const selfManaged = ['available', 'break', 'offline'].includes(user.agentStatus);
+
+  return (
+    <header className="mc-trunk">
+      <button className="mc-trunk-menu" aria-label="Open navigation" onClick={onMenu}><Menu size={20} /></button>
+      <div className="mc-trunk-line" title="Customers call this number. Calls are routed to an extension.">
+        <PhoneIncoming size={17} />
+        <div><small>Central incoming</small><b>{numbers ? phone(numbers.incomingNumber) : '…'}</b></div>
+      </div>
+      <div className="mc-trunk-line" title="Every outbound call shows this caller ID, from every branch.">
+        <PhoneOutgoing size={17} />
+        <div><small>Central outgoing</small><b>{numbers ? phone(numbers.outgoingNumber) : '…'}</b></div>
+      </div>
+      {numbers && <div className="mc-trunk-provider">via {PROVIDER_LABEL[numbers.provider]}</div>}
+      <div className="mc-trunk-me">
+        <span className="mc-ext"><small>Your extension</small>{user.extension}</span>
+        <span className={`mc-signal mc-signal-${user.agentStatus}`}><i /></span>
+        {selfManaged ? (
+          <select className="mc-select" style={{ width: 132, height: 32 }} aria-label="Your availability" value={user.agentStatus} onChange={e => setStatus(e.target.value)}>
+            <option value="available">Available</option>
+            <option value="break">On break</option>
+            <option value="offline">Offline</option>
+          </select>
+        ) : <span className="mc-muted" style={{ fontSize: 13 }}>{AGENT_LABEL[user.agentStatus]}</span>}
+      </div>
+    </header>
+  );
+}

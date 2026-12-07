@@ -1,6 +1,6 @@
 # MY CONNECT — Enterprise Telecalling ERP & CRM Platform (CS-03 | OK BOZ)
 > **Team:** ATMEN · **Team Leader:** Rahul R · **Challenge:** CS-03 — Enterprise Telecalling ERP & CRM Platform (`MY CONNECT`)  
-> **Base Codebase:** `d:\ai-telecaller` (**NexusCall v2.0** — AI-Powered Telecaller)  
+> **Base Codebase:** `d:\myconnect` (**NexusCall v2.0** — AI-Powered Telecaller)  
 > **Hackathon Milestones:**
 > - **Stage 03 — MVP Submission (Online):** `11 December 2026` *(GitHub Repo URL + Live Prototype URL + Demo Video URL)*
 > - **Stage 04 — Online Pitch Deck:** `14 December 2026`
@@ -8,9 +8,20 @@
 
 ---
 
-## 1. Existing Project Audit (`d:\ai-telecaller` — NexusCall v2.0)
+## 0. Revision Notes (7 December 2026)
 
-Instead of starting from zero, we are upgrading **NexusCall**, an already-working full-stack AI telecalling platform in `d:\ai-telecaller`.
+After a full code review against CS-03, the plan was revised:
+- **Schedule reset:** the original Dec 4–6 slots were not used (git holds only the baseline commit). The MVP sprint is now **4 days: Dec 7 → Dec 11** (see §4.4), with hard scope tiers (see §4.5).
+- **Honest reuse estimate:** NexusCall is ~4.3k lines. Its **AI/voice layer, Twilio + signature verification, CSV parser, DND, callback worker and UI shell** are reusable. Its **auth** (single owner, full-scan of JSON records per request), **data layer** (Firebase / SQLite / memory tri-mode with JSON blobs) and **`leadService.js`** (3-line keyword stub) are not. ~80% of MY CONNECT (org model, RBAC, CRM, call ledger, sockets, reports) is new code. NexusCall becomes the **AI module** plugged into a new ERP core.
+- **Single data mode:** SQLite-only with relational tables; Firebase and in-memory modes are removed from the ERP path.
+- **Status labels are honest:** "Met" only for things demonstrable on the live URL; untested provider adapters are labelled as such.
+- **Deployment fixed:** single-origin deploy (Express serves the built React app) to avoid cross-site cookie and WebSocket failures (see §8).
+
+---
+
+## 1. Existing Project Audit (`d:\myconnect` — NexusCall v2.0)
+
+Instead of starting from zero, we are upgrading **NexusCall**, an already-working full-stack AI telecalling platform in `d:\myconnect`.
 
 ### 1.1 Existing Tech Stack (Verified in Codebase)
 | Layer | Current Technology | Verified Files |
@@ -28,6 +39,11 @@ Instead of starting from zero, we are upgrading **NexusCall**, an already-workin
   - Working Twilio outbound calling + webhook verification + Browser Voice Studio (`/live`).
   - Groq LLM conversation intelligence (intent, sentiment, post-call summaries, campaign knowledge retrieval, knowledge-gap inbox).
   - SQLite WAL database engine, CSV parser, DND enforcement, callback scheduler, and React + Tailwind + Recharts UI shell.
+- **Replace / Rewrite (not reusable for an ERP):**
+  - `authRoutes.js` — single-owner setup flow; `requireAuth` loads *all* users and sessions on every request. Rewrite with real `users` / `sessions` tables, roles, and cookie **+** Bearer support.
+  - `database.js` — drop Firebase + in-memory fallbacks and the JSON `app_records` pattern for ERP data; use relational SQLite tables only.
+  - `leadService.js` — keyword stub; replaced by the CRM lead service.
+  - Out-of-story pages (`Welcome`/landing, campaign feedback) — removed or hidden; rename leftover `voiceiq` / NexusCall branding to MY CONNECT.
 - **Current Gaps vs. CS-03 ("MY CONNECT"):**
   1. **Single-user auth only** (`users.length` lock in `authRoutes.js`) — needs **4-role RBAC** (Super Admin, Branch Admin, Team Leader, Employee) + **strict branch-level isolation**.
   2. **No ERP organization model** — needs **Branches**, **Teams/Departments**, and **Employees with auto-generated unique extensions**.
@@ -42,15 +58,15 @@ Instead of starting from zero, we are upgrading **NexusCall**, an already-workin
 ## 2. CS-03 Requirements & Business Rules Compliance Matrix
 
 ### 2.1 Core Modules (A – G)
-| Module | CS-03 Requirement | Planned Implementation in MY CONNECT | Status After Upgrade |
+| Module | CS-03 Requirement | Planned Implementation in MY CONNECT | Target by Dec 11 MVP |
 |---|---|---|---|
-| **A. Super Admin Panel** | Org-wide dashboard, create/manage branches, employees & permissions, central telephony & 2 virtual numbers, extensions, global CRM, authorized recordings, consolidated reports | `/super-admin/*` views + Branch CRUD + Global Employee/Role Manager + Central 2-Number Telephony Hub + Global CRM + Recording Vault + Org Analytics | **100% Met** |
-| **B. Branch Admin Panel** | Manage branch employees & teams, auto-generate unique extensions, Excel/CSV lead import, assign/distribute/reassign leads, branch call/recording monitor, branch reports & follow-ups | `/branch-admin/*` scoped strictly by `req.user.branchId`; auto-extension allocator (`1001+`); `.xlsx`/`.csv` importer; round-robin/manual distributor; branch recording vault | **100% Met** |
-| **C. Team Leader Panel** | Manage team members & assigned leads, monitor employee calling activities, track follow-ups & team performance, monitor conversions & pending tasks | `/team-leader/*` scoped by `branchId` + `teamId`; real-time agent status board (Socket.IO); lead reassignment within team; follow-up & conversion tracker | **100% Met** |
-| **D. Employee Web & Mobile** | Individual login & dashboard, manual & assigned-lead calling, incoming call notifications, customer/lead management, **auto-disposition on disconnect**, follow-ups | `/employee/*` softphone workspace + responsive Mobile Dialer PWA (Dec 11) + **Flutter App** (Dec 18); Socket.IO incoming ring alerts; mandatory Disposition Modal on `call:ended` | **100% Met** |
-| **E. Cloud Telephony** | Exotel/Plivo (and Twilio) integration, central incoming/outgoing calls, extension calling, auto recording, incoming routing & transfers, real-time call status | Provider Abstraction (`Simulator` + `Twilio` + `Exotel` + `Plivo` adapters), IVR/Extension router, call transfer (`cold`/`warm`), auto-recording, Socket.IO status events | **100% Met** |
-| **F. CRM Module** | Centralized customer DB, lead creation & assignment, Excel/CSV import, interaction history, follow-up scheduling, status & conversion tracking | `leads`, `lead_interactions`, `follow_ups` SQLite tables; Customer 360 drawer; pipeline stages (`New` → `Contacted` → `Interested` → `Follow-up` → `Converted` / `Lost` / `DND`) | **100% Met** |
-| **G. Reports & Analytics** | Branch-wise & employee-wise performance, incoming/outgoing, answered/missed/failed, duration & conversion, follow-up productivity, **Excel/CSV/PDF export** | Parameterized analytics API + Recharts dashboards + client/server exporters (`xlsx`, CSV, `jspdf` / PDF report generator) | **100% Met** |
+| **A. Super Admin Panel** | Org-wide dashboard, create/manage branches, employees & permissions, central telephony & 2 virtual numbers, extensions, global CRM, authorized recordings, consolidated reports | `/admin/*` views + Branch CRUD + Global Employee/Role Manager + Central 2-Number Telephony config + Global CRM + Recording Vault + Org Analytics | Full |
+| **B. Branch Admin Panel** | Manage branch employees & teams, auto-generate unique extensions, Excel/CSV lead import, assign/distribute/reassign leads, branch call/recording monitor, branch reports & follow-ups | `/branch/*` with scoped repository layer; auto-extension allocator (`1001+`); `.xlsx`/`.csv` importer; round-robin/manual distributor; branch recording vault | Full |
+| **C. Team Leader Panel** | Manage team members & assigned leads, monitor employee calling activities, track follow-ups & team performance, monitor conversions & pending tasks | `/team/*` scoped by `branchId` + `teamId`; real-time agent status board (Socket.IO); lead reassignment within team; follow-up & conversion tracker | Full |
+| **D. Employee Web & Mobile** | Individual login & dashboard, manual & assigned-lead calling, incoming call notifications, customer/lead management, **auto-disposition on disconnect**, follow-ups | `/workspace/*` softphone + responsive (mobile-friendly) layout for Dec 11; **Flutter App** for Dec 18; Socket.IO incoming ring alerts; server-enforced Disposition Modal | Web full; mobile = responsive web (Flutter after MVP) |
+| **E. Cloud Telephony** | Exotel/Plivo (and Twilio) integration, central incoming/outgoing calls, extension calling, auto recording, incoming routing & transfers, real-time call status | Provider abstraction: **Simulator** (live, WebRTC) + **Twilio** (live, existing code) + **Plivo** (live only if trial account is obtained) + **Exotel** (adapter coded to documented API, *not live-tested* — needs business KYC). Extension router, cold transfer, auto-recording, Socket.IO status events | Simulator full; Twilio/Plivo best-effort; Exotel adapter only |
+| **F. CRM Module** | Centralized customer DB, lead creation & assignment, Excel/CSV import, interaction history, follow-up scheduling, status & conversion tracking | `leads`, `lead_interactions`, `follow_ups` SQLite tables; Customer 360 drawer; pipeline stages (`New` → `Contacted` → `Interested` → `Follow-up` → `Converted` / `Lost` / `DND`) | Full |
+| **G. Reports & Analytics** | Branch-wise & employee-wise performance, incoming/outgoing, answered/missed/failed, duration & conversion, follow-up productivity, **Excel/CSV/PDF export** | Parameterized analytics API + Recharts dashboards + exporters (`xlsx`, CSV, `pdfkit`/`jspdf`) | Full |
 
 ### 2.2 The 10 Mandatory Business Rules
 | # | Mandatory Rule | How We Enforce It Technically |
@@ -60,24 +76,25 @@ Instead of starting from zero, we are upgrading **NexusCall**, an already-workin
 | **3** | Branches must NOT have separate telephony accounts or numbers | `branches` table has **no** telephony credential/number columns; all branch outbound calls route through the central outgoing number |
 | **4** | Every employee must have an individual login and unique extension | `users` table enforces `UNIQUE(email)` and `UNIQUE(extension)`; backend auto-assigns next available extension (e.g. `1001`, `1002`...) on employee creation |
 | **5** | All eligible calls must be recorded automatically | Both Simulator (`MediaRecorder` WebM/WAV upload) and PSTN adapters (`record: true` on Twilio/Exotel/Plivo) automatically save recordings on every answered call |
-| **6** | Employees must NOT have access to call recordings | `/api/recordings` and `/api/recordings/:id/audio` explicitly reject `employee` (and optionally restrict `team_leader`) with **`403 Forbidden`**; UI hides audio players from Employee panel |
+| **6** | Employees must NOT have access to call recordings | `/api/recordings` and `/api/recordings/:id/audio` reject `employee` **and `team_leader`** with **`403 Forbidden`** (team leaders are not "administrators"; they see call metadata + AI QA score only, never audio); UI hides audio players for both roles |
 | **7** | Recording access restricted to authorized administrators | `super_admin` accesses all recordings; `branch_admin` accesses **only** recordings where `recording.branchId === req.user.branchId` |
-| **8** | Call disposition must open automatically after call disconnection | Socket.IO emits `call:ended` (and softphone hangup triggers state transition) -> non-dismissible **Auto-Disposition Modal** opens immediately on Employee screen |
+| **8** | Call disposition must open automatically after call disconnection | On hangup the server sets the call to `awaiting_disposition` and the agent to `wrap_up`, then emits `call:ended` → non-dismissible **Auto-Disposition Modal**. Enforced server-side: on page refresh/re-login the modal re-opens for any pending call, and `POST /api/calls/dial` is rejected (`409`) until the disposition is submitted |
 | **9** | Call details and follow-ups must be saved in the CRM | Submitting the Disposition Modal atomically writes to `call_logs`, `lead_interactions`, updates `leads.status`, and creates `follow_ups` (if scheduled) inside one SQLite transaction |
-| **10** | Branch-level data must remain isolated and secure | Every branch-scoped query passes through `scopeQueryByRole(req.user)` middleware injecting `WHERE branch_id = ?` on leads, calls, employees, follow-ups, recordings, and analytics |
+| **10** | Branch-level data must remain isolated and secure | Middleware cannot inject SQL, so isolation lives in a **scoped repository layer**: every data function (leads, calls, employees, teams, follow-ups, recordings, analytics) *requires* a `scope` object built from `req.user` and adds `branch_id = ?` (and `team_id` / `employee_id` for lower roles) itself — there is no unscoped variant. Cross-branch record IDs return **`404`** (not `403`) so IDs can't be probed. Automated isolation tests (e.g. Chennai admin → Bengaluru lead = 404) run in `npm test` and are shown in the demo video |
 
 ---
 
 ## 3. Tech Stack Strategy (MVP → Grand Finale → Enterprise Production)
 
 ### 3.1 Phase 1: Online MVP Stack (By 11 December 2026)
-- **Why Node/Express + React + SQLite:** The problem statement lists *"Suggested Tech Stack: MERN Stack / Python"*, and our existing `d:\ai-telecaller` codebase already runs Express + React + SQLite cleanly. Extending it avoids a risky rewrite in 8 days while delivering a rock-solid live prototype.
+- **Why Node/Express + React + SQLite:** The problem statement lists *"Suggested Tech Stack: MERN Stack / Python"*, and our existing `d:\myconnect` codebase already runs Express + React + SQLite cleanly. Extending it avoids a risky rewrite in 8 days while delivering a rock-solid live prototype.
 - **Stack Additions for MVP:**
   - **Real-Time Communication:** `socket.io` (backend) + `socket.io-client` (frontend) — powers incoming call ring popups, live agent state (`Available`, `Ringing`, `On Call`, `Wrap-up`), call transfer notifications, and instant auto-disposition triggers.
   - **Excel & PDF Exports:** `xlsx` (SheetJS) for `.xlsx` import & export, `jspdf` + `jspdf-autotable` (or `pdfkit`) for formatted PDF performance reports.
-  - **Telephony Layer:** Built-in **WebRTC / Web Audio Virtual Softphone Simulator** (₹0, works everywhere for judges) + **Twilio** (already integrated) + **Exotel & Plivo** REST/Webhook adapter modules.
-  - **Audio Recording Storage:** Local secure `/backend/storage/recordings/` served **only** through authenticated RBAC-guarded streaming routes (`/api/recordings/:id/audio`), with clean abstraction to swap in AWS S3 / R2 presigned URLs.
-  - **AI Layer (Existing Superpower):** Groq LLM (`openai/gpt-oss-20b`) for real-time co-pilot suggestions, post-call summarization, AI QA scoring on recordings, and ARIA AI overflow handling.
+  - **Telephony Layer:** Built-in **Virtual Softphone Simulator** — a separate **"Customer Phone" page** (opened in a second tab/device) dials the central number; Socket.IO routes it to an extension and carries WebRTC signalling for real two-way audio (₹0, works for judges). Plus **Twilio** (already integrated), **Plivo** (go live if a trial account is obtained — one teammate attempts signup on Dec 7 in parallel, never blocking the build) and an **Exotel** adapter coded to its documented API (KYC makes live use unrealistic before Dec 11).
+  - **Audio Recording Storage:** Local secure `/backend/storage/recordings/` served **only** through authenticated RBAC-guarded streaming routes (`/api/recordings/:id/audio`), with clean abstraction to swap in AWS S3 / R2 presigned URLs. Simulator calls are recorded in-browser with `MediaRecorder` (local + remote streams mixed) and uploaded on hangup. Seeded sample recordings are regenerated on boot because free-tier disks are ephemeral.
+  - **AI Layer (Existing Superpower) — one pipeline, two features:** after each recorded call, **Groq Whisper** transcribes the audio → **one Groq LLM call** returns `{summary, suggested_disposition, next_follow_up, qa_score, qa_flags}`. This pre-fills the Disposition Modal *and* powers the AI QA Recording Vault. Live co-pilot hints and ARIA overflow move to the post-MVP phase.
+  - **Auth tokens:** opaque random session tokens stored hashed in a `sessions` table, accepted from the `HttpOnly` cookie **or** `Authorization: Bearer` (needed by Flutter). No JWT needed.
 
 ### 3.2 Phase 2: Post-MVP Mobile App Stack (12 – 18 December 2026)
 - **Mobile Framework:** **Flutter** (Dart) targeting Android APK (for Grand Finale live device demo) + iOS-ready codebase.
@@ -113,24 +130,29 @@ We retain `campaigns`, `sessions`, `call_logs`, and `app_records`, and introduce
 7. **`follow_ups`**
    - `id`, `lead_id`, `branch_id`, `team_id`, `employee_id`, `scheduled_at`, `purpose`, `status` (`pending` | `completed` | `missed` | `canceled`), `completed_at`, `created_at`
 8. **`calls` & `call_recordings` (Unified Call Ledger)**
-   - `calls`: `id`, `direction` (`inbound` | `outbound`), `mode` (`human` | `ai_overflow` | `ai_campaign`), `provider` (`simulator` | `twilio` | `exotel` | `plivo`), `central_number_used`, `customer_phone`, `lead_id`, `branch_id`, `team_id`, `employee_id`, `extension`, `status` (`ringing` | `answered` | `missed` | `failed` | `completed` | `transferred`), `duration_sec`, `disposition`, `ai_summary`, `ai_qa_score`, `ai_qa_flags`, `started_at`, `ended_at`
+   - `calls`: `id`, `direction` (`inbound` | `outbound`), `mode` (`human` | `ai_overflow` | `ai_campaign`), `provider` (`simulator` | `twilio` | `exotel` | `plivo`), `central_number_used`, `customer_phone`, `lead_id`, `branch_id`, `team_id`, `employee_id`, `extension`, `status` (`ringing` | `answered` | `missed` | `failed` | `completed` | `transferred`), `disposition_status` (`not_required` | `awaiting_disposition` | `done`), `duration_sec`, `disposition`, `ai_summary`, `ai_qa_score`, `ai_qa_flags`, `transferred_from_call_id`, `started_at`, `ended_at`
+9. **`sessions`** (replaces the JSON `auth_sessions` records)
+   - `token_hash` (PK), `user_id`, `expires_at`, `created_at`
+
+> Indexes on every `branch_id`, plus `leads(assigned_to)`, `calls(employee_id, started_at)`, `follow_ups(employee_id, scheduled_at)`. Foreign keys ON (`PRAGMA foreign_keys = ON`).
    - `call_recordings`: `id`, `call_id`, `branch_id`, `employee_id`, `file_path`, `mime_type`, `duration_sec`, `transcript_json`, `qa_score`, `qa_notes`, `created_at`
 
 ### 4.2 Backend Modules & API Architecture
 - **Auth & RBAC Middleware (`backend/src/middleware/rbac.js`):**
   - `requireAuth`: Validates `HttpOnly` cookie **or** `Authorization: Bearer <token>` (essential so the **Flutter mobile app** can authenticate cleanly!).
   - `requireRole(...roles)`: Enforces role access.
-  - `scopeBranch(req)`: Forces `req.branchScope = req.user.role === 'super_admin' ? req.query.branchId || null : req.user.branchId`. Prevents horizontal privilege escalation across branches.
+  - `buildScope(req.user)`: returns `{role, branchId, teamId, userId}` — Super Admin may narrow by `?branchId=`, everyone else is pinned to their own branch (team leaders to their team, employees to their own leads/calls). This object is passed **into** every repository function (`backend/src/repositories/*.js`), which builds its own `WHERE` clause; repositories have no unscoped entry points. Prevents horizontal privilege escalation across branches.
 - **Central Telephony Engine (`backend/src/services/telephonyHub/`):**
   - `providerAdapter.js`: Unified interface (`dialOutbound`, `handleInbound`, `transferCall`, `hangup`, `fetchRecording`) with 4 drivers:
-    1. `simulatorDriver.js` (Free built-in WebRTC/Socket.IO + Browser `MediaRecorder` audio capture)
-    2. `twilioDriver.js` (Wraps existing `twilioService.js` with human bridge + `<Record>`)
-    3. `exotelDriver.js` (Exotel v1 Connect/Passthru webhook & Call API structure)
-    4. `plivoDriver.js` (Plivo XML Answer/Dial/Record & Call API structure)
+    1. `simulatorDriver.js` (Free built-in WebRTC/Socket.IO + Browser `MediaRecorder` audio capture) — **primary MVP path, must be rock solid**
+    2. `twilioDriver.js` (Wraps existing `twilioService.js` with human bridge + `<Record>`) — trial accounts can only call verified numbers
+    3. `plivoDriver.js` (Plivo XML Answer/Dial/Record & Call API structure) — live if trial obtained
+    4. `exotelDriver.js` (Exotel Connect/Passthru webhook & Call API structure) — coded, not live-tested; stated openly in the pitch
   - `routingEngine.js`: Handles incoming calls hitting the **1 Central Incoming Number**:
-    - Option A: Caller enters/selects branch or employee **extension** → rings that employee's WebSocket + Mobile session.
-    - Option B: Round-robin to `available` employee in the target branch.
-    - Option C (**Unique AI Overflow**): If no employee answers within `N` seconds or all agents are busy, **ARIA (existing AI agent)** picks up, qualifies the customer, and either warm-transfers or creates a CRM lead + follow-up!
+    - Option A (MVP): Caller enters an employee **extension** (IVR prompt / Customer Phone keypad) → rings that employee's WebSocket session.
+    - Option B (MVP): No/invalid extension → round-robin to an `available` employee in the target branch; if none answer within `N` seconds the call is logged **missed** and an automatic follow-up is created.
+    - Option C (**Post-MVP, Grand Finale**): ARIA AI overflow answers instead of logging a miss, qualifies the caller, and warm-transfers or books a follow-up.
+  - Transfers: **cold transfer to an extension** in the MVP; warm transfer post-MVP.
 - **Recording Security Gate (`backend/src/routes/recordingRoutes.js`):**
   - `GET /api/recordings` & `GET /api/recordings/:id/audio`:
     - `employee` → **`403 Forbidden`** (`"Recordings are restricted to authorized administrators"`)
@@ -167,22 +189,40 @@ Instead of one flat dashboard, the app dynamically adapts navigation and workspa
 5. **Employee Softphone & CRM Workspace (`/workspace/*` + Mobile PWA `/m/*`):**
    - **Live Softphone Dock:** Manual keypad + Click-to-Call from Assigned Leads list (shows Caller ID = Central Outgoing Number).
    - **Real-Time Incoming Call Popup:** Rings via WebSocket when a call hits Central Incoming Number for their extension (`Accept` / `Reject` / `Transfer to Ext`).
-   - **Customer 360 Card + AI Call Co-Pilot:** Displays lead details, past interaction timeline, and live AI objection-handling hints during the call.
-   - **Mandatory Auto-Disposition Modal:** Automatically pops open the instant a call ends (cannot be bypassed), pre-filled with AI-suggested disposition & summary, plus quick **Schedule Follow-up** picker -> saves straight to CRM.
+   - **Customer 360 Card:** Displays lead details and past interaction timeline during the call (live AI objection-handling hints added post-MVP).
+   - **Mandatory Auto-Disposition Modal:** Automatically pops open the instant a call ends and cannot be bypassed (re-opens after refresh; new calls blocked until submitted). Pre-filled with the AI-suggested disposition & summary when the transcript is ready, plus a quick **Schedule Follow-up** picker → saves straight to CRM.
    - **Zero Recording Access:** Employee call history shows call duration, disposition, and notes — **no audio playback button** (and backend enforces `403`).
 
-### 4.4 8-Day MVP Sprint Schedule (Dec 4 – Dec 11)
-- **Days 1–2 (Dec 4–5): Core ERP Schema, Multi-Role Auth & Branch Isolation**
-  - Add SQLite tables (`branches`, `teams`, `users` with `extension`, `telephony_config`, `leads`, `lead_interactions`, `follow_ups`, `calls`, `call_recordings`).
-  - Upgrade `authRoutes.js` to support multi-user login + Bearer token + cookie, `rbac.js` + `scopeBranch`, and `seedDemo.js`.
-- **Days 3–4 (Dec 6–7): Central 2-Number Telephony Hub, Socket.IO & Softphone Simulator**
-  - Build `providerAdapter.js` (Simulator + Twilio + Exotel/Plivo drivers), `routingEngine.js` (incoming extension routing + call transfer + ARIA overflow), `MediaRecorder` audio capture & upload, and RBAC-protected `/api/recordings` (`403` for employees).
-- **Days 5–6 (Dec 8–9): CRM Pipeline, Excel/CSV Distributor & 4 Role Dashboards**
-  - Build `.xlsx`/`.csv` lead importer, round-robin/manual distribution, Customer 360 timeline, Employee Softphone + Auto-Disposition Modal, and Super Admin / Branch Admin / Team Leader / Employee views.
-- **Day 7 (Dec 10): Reports (Excel/CSV/PDF), AI Co-Pilot & AI QA Auditor**
-  - Wire Branch/Employee/Call-Type analytics + `.xlsx`/`.csv`/`.pdf` exports, live AI Co-Pilot hints, and automated post-call AI QA scoring on recordings.
-- **Day 8 (Dec 11): Deployment, Verification & Video Submission**
-  - Deploy Backend + React + SQLite to Render (and/or Vercel + Render), run end-to-end tests (`npm test` + role isolation tests), record 3–5 min demo video, and submit GitHub URL + Live Prototype URL + Video URL!
+### 4.4 Revised 4-Day MVP Sprint (Dec 7 – Dec 11)
+- **Dec 7 — Foundation + first deploy**
+  - New relational schema (§4.1) with foreign keys + indexes; drop Firebase/memory modes for ERP data.
+  - Rewrite auth: multi-user login, `sessions` table, cookie + Bearer, `requireRole`, `buildScope`, scoped repositories.
+  - `seedDemo.js` (2 branches, 4 roles, extensions `1001+`, leads, calls, follow-ups, sample recordings).
+  - Isolation tests in `npm test`.
+  - **Deploy the skeleton today** (single origin, see §8) so deployment problems surface early.
+  - In parallel (non-blocking): one teammate attempts a Plivo trial signup.
+- **Dec 8 — ERP + CRM**
+  - Branch / team / employee CRUD with the unique extension allocator; Super Admin telephony config (exactly 2 numbers).
+  - `.xlsx`/`.csv` lead import with row-level error preview; round-robin + manual distribution; reassignment.
+  - Customer 360 lead detail + interaction timeline; follow-ups CRUD.
+  - Role-based navigation and the 4 dashboard shells; one-click demo login buttons.
+- **Dec 9 — Calling**
+  - Socket.IO server with rooms; agent status.
+  - Simulator: Customer Phone page, outbound click-to-call, inbound routing by extension + round-robin, missed-call handling, cold transfer, WebRTC audio.
+  - `MediaRecorder` upload → recording vault with Rule 6/7 checks.
+  - Server-enforced Auto-Disposition Modal writing calls + interactions + lead status + follow-up in one transaction.
+- **Dec 10 — Reports, AI, polish**
+  - Reports (branch / employee / direction / answered-missed-failed / duration / conversion / follow-ups) + CSV / Excel / PDF export.
+  - AI pipeline (Groq Whisper → summary + disposition pre-fill + QA score/flags).
+  - Twilio driver wired into the hub (Plivo if the account came through).
+  - Mobile-friendly employee layout; dashboard polish.
+- **Dec 11 — Freeze & submit**
+  - **Code freeze at 12:00.** Afternoon: bug bash on the deployed URL across all 4 roles, README, demo video, submission.
+
+### 4.5 Scope Tiers (cut from the bottom when time runs short)
+- **Must have (the CS-03 "prototype should include" list):** 4 role dashboards with branch isolation · branches/teams/employees + auto extensions · 2-number telephony config (Super Admin only) · Excel/CSV import, distribution, reassignment · Customer 360 timeline · simulator outbound + inbound-by-extension + cold transfer · auto-recording + recording vault RBAC · mandatory auto-disposition · follow-ups · reports with CSV/Excel/PDF export · one-click demo logins.
+- **Should have:** AI transcript → summary/disposition pre-fill + QA score · Twilio driver in the hub · mobile-friendly employee view · Plivo live (if trial obtained).
+- **Post-MVP (Dec 12–18):** ARIA AI overflow · live AI co-pilot hints · warm transfer · FCM push · Flutter app.
 
 ---
 
@@ -190,8 +230,10 @@ Instead of one flat dashboard, the app dynamically adapts navigation and workspa
 
 Once the web MVP is submitted on **11 December**, we have **7 days before the Offline Grand Finale (18 December)** to build the native **Flutter Android/iOS Employee App** — without changing our backend! Because Express already exposes REST APIs + JWT/Bearer Auth + Socket.IO, Flutter plugs right in.
 
+Alongside Flutter, the web platform gains the features deferred from the MVP: **ARIA AI overflow** on the central incoming number, **live AI co-pilot hints**, and **warm transfer**.
+
 ### 5.1 Flutter Architecture & Key Packages
-- **Folder:** `d:\ai-telecaller\mobile_app\` (separate Flutter project in the same monorepo)
+- **Folder:** `d:\myconnect\mobile_app\` (separate Flutter project in the same monorepo)
 - **Core Packages:**
   - `dio` — REST API client with Bearer token interceptor
   - `socket_io_client` — Real-time incoming call alerts, agent status sync, transfer events
@@ -227,7 +269,9 @@ Once the web MVP is submitted on **11 December**, we have **7 days before the Of
 
 ## 7. How We Stand Unique Apart From Other Teams (Jury-Winning Differentiators)
 
-Most hackathon teams building CS-03 will submit a basic CRUD CRM with static "Simulate Call" buttons. Because we are building on top of **NexusCall's live AI voice engine**, **MY CONNECT** delivers 5 standout innovations that directly solve real telecalling bottlenecks:
+Most hackathon teams building CS-03 will submit a basic CRUD CRM with static "Simulate Call" buttons. Because we are building on top of **NexusCall's live AI voice engine**, **MY CONNECT** delivers 5 standout innovations that directly solve real telecalling bottlenecks.
+
+> **Delivery timing:** #3 (AI QA) and #4 (dual-mode telephony) plus AI disposition pre-fill ship in the **Dec 11 MVP**; #5 already exists in NexusCall; #1 (ARIA overflow) and the live part of #2 (co-pilot hints) are **Grand Finale (Dec 18)** features. In the Dec 11 video and Dec 14 pitch, present #1 and live co-pilot as roadmap items, not as finished.
 
 1. **Hybrid AI + Human Seamless Overflow ("ARIA Frontline + Human Closers"):**
    - When a customer calls the **1 Central Incoming Number** and all branch employees are busy (or after business hours), calls don't drop as "Missed". **ARIA (our AI Voice Agent)** automatically answers, greets the caller, qualifies their need, and either **live-transfers** to a newly freed employee extension with a 3-line context brief on screen, or books a priority follow-up straight into the branch CRM!
@@ -245,13 +289,17 @@ Most hackathon teams building CS-03 will submit a basic CRUD CRM with static "Si
 ## 8. Submission & Live Demo Checklist (Stage 03 – Dec 11)
 
 1. **Public GitHub Repository:** Clean README explaining MY CONNECT architecture, 10 Business Rules enforcement, `.env.example`, and 1-command local start (`npm run dev`).
-2. **Live Prototype URL (Render / Vercel+Render):**
+2. **Live Prototype URL (single origin on Render / Railway / Fly):**
+   - **Single origin:** Express serves the built React app *and* `/api` + Socket.IO from one domain. Do **not** split frontend (Vercel) and backend (Render): the session cookie is `SameSite=lax` (cross-site login would silently fail) and Vercel serverless cannot host Socket.IO.
+   - HTTPS is required for microphone access (WebRTC / `MediaRecorder`) — the host's TLS covers this.
+   - Free tiers sleep (~50 s cold start) and wipe the disk on restart: use a keep-alive ping or a small paid instance, and **re-seed demo data + sample recordings on boot**.
    - Auto-seeded demo database on startup + **1-Click Role Login** buttons on `/login` so judges can test all 4 roles immediately.
    - Default telephony mode set to `Simulator` so any judge can place/receive real browser audio calls without needing verified Twilio/Exotel phone numbers.
+   - Repo hygiene before going public: `.env`, `backend/serviceAccountKey.json` and `backend/data/` stay git-ignored; no keys in commits.
 3. **3–5 Minute Demo Video Script (Flow to Record):**
    - **0:00 – 0:45:** Problem & MY CONNECT Architecture (1 Central Incoming + 1 Central Outgoing number across multi-branch ERP).
    - **0:45 – 1:30:** **Super Admin** view — Branches overview, Central 2-Number Telephony config (showing Exotel/Plivo/Twilio/Simulator), Extension directory.
    - **1:30 – 2:15:** **Branch Admin** view — Import `.xlsx`/`.csv` leads, auto-generate employee + unique extension, Round-Robin lead distribution.
-   - **2:15 – 3:30:** **Employee Softphone** (split screen with **Incoming Call Simulator**) — Trigger incoming call to Central Number → routes to Extension `1001` → live AI Co-Pilot battlecard → transfer/hangup → **Auto-Disposition Modal pops up automatically** → saved to CRM Follow-ups → demonstrate **Employee blocked (`403`) from Recording**.
-   - **3:30 – 4:15:** **Branch Admin / Super Admin Recording Vault & AI QA Score** — Play the exact recorded call + show AI QA compliance flags + export Branch Performance Report in **Excel & PDF**.
-   - **4:15 – 4:45:** **ARIA AI Overflow Demo** (unique differentiator) + Post-MVP Flutter Mobile roadmap preview.
+   - **2:15 – 3:30:** **Employee Softphone** (split screen with the **Customer Phone** page) — Customer dials the Central Incoming Number → routes to Extension `1001` → transfer/hangup → **Auto-Disposition Modal pops up automatically** (AI-pre-filled summary) → refresh the page to show it cannot be skipped → saved to CRM Follow-ups → demonstrate **Employee blocked (`403`) from Recording**.
+   - **3:30 – 4:15:** **Branch Admin / Super Admin Recording Vault & AI QA Score** — Play the exact recorded call + show AI QA compliance flags + run the **branch isolation tests** (Chennai admin → Bengaluru data = 404) + export Branch Performance Report in **Excel & PDF**.
+   - **4:15 – 4:45:** Roadmap: ARIA AI overflow, live co-pilot, Flutter mobile app (Grand Finale) and the enterprise stack mapping (§3.3).

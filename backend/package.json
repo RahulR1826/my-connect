@@ -1,10 +1,10 @@
 {
-  "name": "ai-telecaller-backend",
+  "name": "myconnect-backend",
   "type": "module",
   "version": "2.0.0",
   "scripts": {
-    "start": "node --env-file=.env src/server.js",
-    "dev": "node --watch --env-file=.env src/server.js"
+    "start": "node --env-file-if-exists=.env src/server.js",
+    "dev": "node --watch --env-file-if-exists=.env src/server.js"
   },
   "dependencies": {
     "@ngrok/ngrok": "^1.8.0",
@@ -12,9 +12,15 @@
     "better-sqlite3": "^12.11.1",
     "cors": "^2.8.5",
     "dotenv": "^16.0.0",
+    "exceljs": "^4.4.0",
     "express": "^4.18.2",
-    "firebase-admin": "^12.0.0",
     "form-data": "^4.0.5",
+    "multer": "^2.0.2",
+    "pdfkit": "^0.15.2",
+    "socket.io": "^4.8.4",
     "uuid": "^9.0.0"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
   }
 }

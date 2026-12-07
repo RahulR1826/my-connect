@@ -1,71 +1,118 @@
-# NexusCall
+# MY CONNECT
 
-Local AI telecalling app with ARIA, a browser voice demo, real Twilio phone calls, persistent campaign contacts, and call analytics.
+Enterprise telecalling ERP and CRM for a multi-branch business. Two central phone numbers serve every
+branch; each employee has their own login and extension; every answered call is recorded, summarised
+and quality-scored by AI; and nothing an employee does on a call gets lost, because the outcome must be
+saved to the CRM before the next call.
+
+Built for Innovex CS-03 (sponsor OK BOZ) by Team ATMEN.
+
+## Try it
 
 ```powershell
-cd D:\ai-telecaller
+npm run install:all
 npm run dev
 ```
 
-Open http://localhost:3000. The first visit to `/login` lets you create your workspace owner account; later visits use the same email and password. Backend: http://localhost:5000. See [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md) for setup, a presentation flow, CSV format, and fallbacks.
+Open http://localhost:3000. With `DEMO_MODE=true` (the default) the database is seeded with three
+branches, teams, people and leads, and the sign-in page offers one-click demo logins. Every demo account
+uses the password `Demo@1234` and an address `<name>@myconnect.demo`:
 
-## Implemented flows
+| Who | Sign in as | Sees |
+|---|---|---|
+| Super Admin | `superadmin` | All branches, central telephony, AI studio |
+| Branch Admin, Chennai | `chennai.admin` | Chennai only, including recordings |
+| Team Leader, Chennai sales | `chennai.tl` | Own team |
+| Employee, Chennai | `priya` (ext 1009) | Own leads, calls and follow-ups |
 
-- **Phone Calls `/phone`:** dial a recipient, poll call state/transcript, inspect intent/sentiment/stage/LLM latency, hang up, and view the saved summary. The latest viewed session survives page refresh.
-- **Campaigns `/campaign`:** save drafts, import CSV contacts, review row errors, start/resume/pause/stop sequential outbound dialing, and inspect each contact's result. The worker respects the campaign date, timezone and daily limit. A dialing error pauses the campaign. Failed recipients are not automatically retried.
-- **Browser demo `/live`:** browser speech recognition and speech synthesis by default, LLM replies, full transcript and summary. No ElevenLabs key is needed in this mode. Use Chrome; browser recognition availability varies and may require internet. Text input works when recognition or the mic is unavailable. Optional `BROWSER_VOICE_ENGINE=elevenlabs` enables the complete-utterance recorder and ElevenLabs STT/TTS instead.
-- **Dashboard and Analytics:** actual SQLite call results with periodic refresh and CSV export. Failed, canceled and unanswered calls retain their real outcomes.
-- **Feedback:** reviews and ratings persist in SQLite; no seeded customer reviews.
-- **Recovery:** sessions and transcripts persist; after restarting, campaigns pause for manual review while remote call status is reconciled. Do Not Call requests persist and block future calls.
+To make a call without a real phone line, open **/phone** in a second browser window. It is a
+customer handset: give it a number, then dial a central number (and optionally an extension) to call in,
+or wait for an employee to call it.
+
+## What it does
+
+- **Calling hub.** Click-to-call from any lead, an in-browser softphone (WebRTC audio, Socket.IO
+  signalling), incoming call routing (dialled extension, then the lead's owner, then the longest-idle
+  person in the branch), cold transfer within a branch, missed-call follow-ups, and a live board for
+  supervisors.
+- **CRM.** Leads imported from Excel or CSV, assignment, status pipeline, timeline, follow-ups with
+  overdue tracking, Do Not Call.
+- **ERP.** Branches, teams, people and extensions, central telephony settings, and an audit log of
+  every sensitive action.
+- **Reports.** Agent performance, call log, outcomes, lead pipeline, follow-ups, call quality and branch
+  comparison, previewed on screen and downloaded as CSV, Excel or PDF. Every download is audited.
+- **AI call review.** Each recording is transcribed (Groq Whisper) and the language model writes a CRM
+  summary, judges the customer's mood and checks the call against a seven-point rubric. The score is
+  computed from fixed weights, not by the model, and a compliance miss caps it at 40.
+
+## The ten CS-03 rules
+
+| # | Rule | How it is enforced |
+|---|---|---|
+| 1 | Only the Super Admin manages telephony | `/api/telephony-config` writes require `super_admin` |
+| 2 | Exactly two central numbers | One incoming and one outgoing number, stored once for the organisation |
+| 3 | No branch telephony | Branches have no numbers; every call uses the central pair |
+| 4 | Unique login and extension | Unique email and extension per person, checked in the database |
+| 5 | Automatic recording | The softphone records every answered call and uploads it; there is no off switch |
+| 6 | Employees get no recordings | Recording and transcript fields are stripped from their responses; a play attempt returns 403 and is audited |
+| 7 | Recordings for administrators only | Super Admin (all) and Branch Admin (own branch); every play is audited |
+| 8 | Disposition after hangup | The call ends in `awaiting_disposition`; a form that cannot be dismissed opens and blocks the next call |
+| 9 | Call details and follow-ups in the CRM | The disposition updates the lead status, timeline and follow-ups in one transaction |
+| 10 | Branch isolation | Every query goes through one scope filter that fails closed; reports and sockets use it too |
 
 ## Configuration
 
-Use `backend/.env.example` as the reference; put real credentials only in `backend/.env`. Restart the backend after configuration changes. Never commit `.env`, `.env.backup`, `serviceAccountKey.json`, or the database.
+Copy `backend/.env.example` to `backend/.env`. Everything works without keys except the AI features:
 
-Groq is accessed through its OpenAI-compatible endpoint. `openai/gpt-oss-20b` was verified against this account; the former Llama model returned a provider rejection. Model availability can change. Polly is the default phone voice. Set `TWILIO_TTS=elevenlabs` to use ElevenLabs phone audio instead. Trial recipients must be verified in Twilio. `TWILIO_PHONE_NUMBER` must be your account-owned or verified caller number in E.164 format.
+- `LLM_API_KEY` (Groq) turns on call summaries, QA scoring and the AI studio. Without it, recordings are
+  kept and marked "Not scored".
+- `DEMO_MODE=false` disables the seed data and demo logins.
+- `DATABASE_PATH` and `RECORDINGS_DIR` default to `backend/data/`.
+- `NGROK_ENABLED=true` (or `PUBLIC_URL`) is only needed for the Twilio-based AI campaigns.
 
-Twilio calls need public HTTPS callbacks. Set `NGROK_AUTHTOKEN` (the existing ngrok agent config also works), or provide `PUBLIC_URL`. Signed Twilio webhooks are validated before processing. Keep the backend and tunnel alive throughout the call.
+Never commit `.env`, `serviceAccountKey.json` or anything under `backend/data/`.
 
-System indicators check configuration; a real provider request is needed to verify working credentials. Normal turns use the language model rather than a keyword response bank. If both models are unavailable, ARIA asks the customer to retry and does not invent a business answer. Explicit Do Not Call requests are enforced even during an outage. No response-time guarantee is made: displayed latency measures the LLM turn, not the entire phone audio pipeline.
+## Deploy
+
+In production the backend serves the built web app, so the app, the API and the real-time socket share
+one origin and one HTTPS certificate.
+
+```powershell
+npm run build
+cd backend
+npm start
+```
+
+Or use the `Dockerfile` (one container, data in `/data`), or the `render.yaml` blueprint on Render
+(Docker runtime with a persistent disk for the database and recordings; add `LLM_API_KEY` in the
+dashboard). WebRTC audio between two browsers on different networks may need a TURN server; on the same
+network or on one machine it works as is.
 
 ## Architecture
 
-React + Vite + Tailwind + Framer Motion + Recharts → Express → Groq-compatible LLM / ElevenLabs / Twilio REST and TwiML Gather. SQLite (`better-sqlite3`, WAL) lives at `backend/data/voiceiq.db`. Optional Firebase is retained; initialization can fall back to SQLite, then memory if storage is unavailable. The local demo uses SQLite. Asterisk supports basic dialing only; an AI media bridge is not implemented.
+- **Frontend:** React 19, Vite, React Router, socket.io-client, lucide icons. The MY CONNECT screens are
+  in `frontend/src/mc/`.
+- **Backend:** Node 24, Express, better-sqlite3, Socket.IO, ExcelJS and PDFKit.
+  - `backend/src/auth/`: sessions and the branch scope.
+  - `backend/src/telephony/`: the live call engine, routing and signalling.
+  - `backend/src/repositories/`: data access.
+  - `backend/src/reports/`: the report catalogue and exporters.
+  - `backend/src/ai/`: call intelligence.
+- **AI studio** (Super Admin, under `/ai`): the earlier NexusCall voice agent and Twilio AI campaigns. See
+  [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md).
 
-API groups: `/api/health`, `/api/call`, `/api/voice`, `/api/twilio`, `/api/campaign`, `/api/analytics`, `/api/feedback`, `/api/telephony`. `frontend/src/services/api.js` defaults to `/api` through the Vite proxy, or `VITE_API_BASE_URL` at build time.
-
-Callback and meeting requests are lead outcomes for the sales team; the app does not send WhatsApp/email or create calendar events. The app is a local workspace with a single owner login. Passwords are hashed and workspace APIs require an HttpOnly session cookie. See CONSOLIDATION.md for the merged features and backup folders.
-
-## Checks
+## Tests
 
 ```powershell
 npm test
-npm run build
 ```
 
-The integration suite uses an ephemeral server, isolated SQLite database and simulated providers. It does not read `.env`, spend credits, or call real numbers. To test the actual configured LLM separately:
+The suite runs on temporary databases with simulated providers; it never reads `.env`, spends API
+credits or places calls. Areas covered:
 
-```powershell
-cd backend
-node --env-file=.env tests/live-llm-check.js
-```
-
-That script uses a temporary database and real LLM requests, disables speech synthesis and never places phone calls. Respect account rate limits when running it repeatedly.
-
-Source backups are in `.backups`. `PROJECT_REPORT.md` is the historical academic report and may describe an earlier implementation.
-
-## Campaign-aware ARIA
-
-In Campaigns, create a campaign or pause it and choose **Edit context**. Add the business, product, offer, **Business knowledge and FAQs** (up to 20,000 characters), and qualification guidance. Include verified prices, eligibility, warranty/refund policies, hours and exceptions. Missing details require human confirmation. Save before starting a new call. Each call keeps a snapshot so edits do not change facts halfway through a conversation.
-
-Campaign queues automatically load this knowledge. For a manual phone call or Browser studio conversation, select the campaign in **Campaign knowledge** first. ARIA receives recent dialogue, relevant earlier customer statements and relevant knowledge excerpts, then generates a fresh spoken response. Larger notes use text retrieval rather than model training.
-
-Groq conversations use the configured LLM_MODEL, with openai/gpt-oss-120b as the default recovery model. Override LLM_FALLBACK_MODEL if needed. A shared six-second model deadline bounds both attempts; this does not include speech recognition, playback or network delays elsewhere. Invalid JSON, unsupported action promises and premature question-turn closures trigger recovery. This is contextual inference, not fine-tuning or a guarantee of perfect factual answers. The app still records callback/message/meeting requests for human follow-up; it does not perform those actions.
-
-When C: has no free space, isolated tests can use a directory on D::
-
-```powershell
-New-Item -ItemType Directory -Path D:\ai-telecaller\.tmp -Force
-$env:NEXUSCALL_TEST_TMPDIR="D:\ai-telecaller\.tmp"
-npm test
-```
+- Branch isolation for every role.
+- The disposition gate.
+- Recording access.
+- Inbound routing, transfer and missed calls.
+- Reports and exports, including CSV formula injection.
+- The AI scoring pipeline.

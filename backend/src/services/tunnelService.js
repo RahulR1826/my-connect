@@ -23,8 +23,8 @@ function findAuthtoken() {
 }
 
 /**
- * Twilio must reach this laptop over public HTTPS. If PUBLIC_URL is not set,
- * open an ngrok tunnel to the local port automatically.
+ * Twilio must reach this laptop over public HTTPS. If PUBLIC_URL is not set and NGROK_ENABLED=true,
+ * open an ngrok tunnel to the local port.
  */
 export async function startTunnel(port) {
   if (config.publicUrl) {
@@ -33,6 +33,11 @@ export async function startTunnel(port) {
   }
   if (!config.twilio.configured) {
     logger.info('Twilio not configured, skipping public tunnel');
+    return null;
+  }
+  // Opening this machine to the internet is opt-in: set NGROK_ENABLED=true (or PUBLIC_URL) for Twilio AI calls.
+  if (process.env.NGROK_ENABLED !== 'true') {
+    logger.info('Public tunnel off (set NGROK_ENABLED=true or PUBLIC_URL to let Twilio reach this backend)');
     return null;
   }
   const authtoken = findAuthtoken();
