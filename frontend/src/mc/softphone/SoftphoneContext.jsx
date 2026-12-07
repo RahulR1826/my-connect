@@ -6,7 +6,7 @@ import { io } from 'socket.io-client';
 import { useAuth } from '../../context/AuthContext';
 import { calls as callsApi, errorMessage } from '../api';
 import { useToast } from '../ui';
-import { createLink, createRecorder, ringTone } from './media';
+import { createLink, createRecorder, ringTone, setIceServers } from './media';
 
 const SoftphoneContext = createContext(null);
 export const useSoftphone = () => useContext(SoftphoneContext);
@@ -86,7 +86,8 @@ export function SoftphoneProvider({ children }) {
 
     socket.on('connect', () => setConnected(true));
     socket.on('disconnect', () => setConnected(false));
-    socket.on('hello', ({ socketId: sid, live }) => {
+    socket.on('hello', ({ socketId: sid, live, iceServers }) => {
+      setIceServers(iceServers);
       socketIdRef.current = sid; setSocketId(sid);
       if (live?.phase === 'ringing' && (live.call.direction === 'inbound' || live.call.transferredFromCallId)) {
         setIncoming({ call: live.call }); setPhase('incoming');
@@ -128,7 +129,10 @@ export function SoftphoneProvider({ children }) {
     });
     socket.on('call:activity', c => listeners.current.get('call:activity')?.forEach(fn => fn(c)));
     socket.on('call:analysed', c => listeners.current.get('call:analysed')?.forEach(fn => fn(c)));
-    socket.on('followup:created', ({ leadName }) => toast(`Missed call${leadName ? ` from ${leadName}` : ''}. A call-back follow-up was added for you.`));
+    socket.on('followup:created', f => {
+      toast(`Missed call${f.leadName ? ` from ${f.leadName}` : ''}. A call-back follow-up was added for you.`);
+      listeners.current.get('followup:created')?.forEach(fn => fn(f));
+    });
 
     callsApi.softphone().then(d => setPending(d.pending)).catch(() => {});
     callsApi.dispositions().then(d => setDispositions(d.dispositions)).catch(() => {});
@@ -181,7 +185,7 @@ export function SoftphoneProvider({ children }) {
     return r;
   }, []);
 
-  /** Subscribe to supervisor events ('presence:update', 'call:activity'). Returns unsubscribe. */
+  /** Subscribe to live events ('presence:update', 'call:activity', 'call:analysed', 'followup:created'). Returns unsubscribe. */
   const subscribe = useCallback((event, fn) => {
     if (!listeners.current.has(event)) listeners.current.set(event, new Set());
     listeners.current.get(event).add(fn);

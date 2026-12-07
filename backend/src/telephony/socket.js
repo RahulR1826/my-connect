@@ -7,6 +7,7 @@ import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import * as hub from './hub.js';
 import * as calls from './callService.js';
+import { hasTurn, iceServers } from './ice.js';
 
 const OFFLINE_GRACE_MS = Number(process.env.PRESENCE_GRACE_MS) || 15000;
 const offlineTimers = new Map();
@@ -55,7 +56,7 @@ export function attachRealtime(httpServer) {
     clearTimeout(offlineTimers.get(user.id));
     offlineTimers.delete(user.id);
     hub.addAgentSocket(user.id, socket.id);
-    socket.emit('hello', { socketId: socket.id, live: calls.softphoneState(user.id) });
+    socket.emit('hello', { socketId: socket.id, live: calls.softphoneState(user.id), iceServers: iceServers() });
 
     socket.on('call:accept', ({ callId } = {}, cb) => guard(cb, () => calls.agentAccept(user, socket.id, callId)));
     socket.on('call:reject', ({ callId } = {}, cb) => guard(cb, () => calls.agentReject(user, callId)));
@@ -77,6 +78,7 @@ export function attachRealtime(httpServer) {
   // ── Customer phone simulator ──
   const customers = io.of('/customer');
   customers.on('connection', socket => {
+    socket.emit('rtc:config', { iceServers: iceServers() });
     socket.on('handset:register', (msg = {}, cb) => guard(cb, () => ({ ok: true, handset: calls.registerHandset(socket.id, msg) })));
     socket.on('customer:dial', (msg = {}, cb) => guard(cb, () => ({ ok: true, ...calls.customerDial(socket.id, msg) })));
     socket.on('customer:answer', ({ callId } = {}, cb) => guard(cb, () => calls.customerAnswer(socket.id, callId)));
@@ -85,6 +87,6 @@ export function attachRealtime(httpServer) {
     socket.on('disconnect', () => calls.handsetGone(socket.id));
   });
 
-  logger.info('Real-time calling ready (Socket.IO)');
+  logger.info(`Real-time calling ready (Socket.IO, ${hasTurn() ? 'TURN relay configured' : 'STUN only: calls across different networks may need TURN_URLS'})`);
   return io;
 }

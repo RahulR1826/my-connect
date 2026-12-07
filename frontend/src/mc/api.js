@@ -18,7 +18,9 @@ export const auth = {
 };
 
 export const dashboard = {
-  get: ({ from, to, trendDays = 7, branchId } = {}) => data(api.get('/dashboard', { params: { from, to, tz: tz(), trendDays, branchId } })),
+  get: ({ from, to, trend = 'day', trendDays = 14, coldDays = 5, branchId } = {}) => data(api.get('/dashboard', { params: { from, to, tz: tz(), trend, trendDays, coldDays, branchId } })),
+  funnel: window => data(api.get('/dashboard/funnel', { params: { window, tz: tz() } })),
+  setTarget: body => data(api.put('/dashboard/target', body)),
 };
 
 export const org = {

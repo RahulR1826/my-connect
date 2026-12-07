@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { motion, useReducedMotion } from 'framer-motion';
 import {
   AudioLines, Building2, Disc3, FileBarChart, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone,
   PhoneIncoming, PhoneOutgoing, ScrollText, Settings2, Sparkles, Users, Waypoints,
@@ -60,6 +61,7 @@ function Shell() {
   const navigate = useNavigate();
   const location = useLocation();
   const [open, setOpen] = useState(false);
+  const reduce = useReducedMotion();
   useEffect(() => setOpen(false), [location.pathname]);
 
   const orgLabel = user.role === 'super_admin' ? 'All branches' : user.branch?.name;
@@ -69,19 +71,20 @@ function Shell() {
     <div className="mc-root mc-app">
       {open && <div className="mc-scrim" onClick={() => setOpen(false)} />}
       <aside className={`mc-side ${open ? 'is-open' : ''}`} aria-label="Main navigation">
-        <div className="mc-side-brand"><span className="mc-logo"><Waypoints size={17} /></span>MY CONNECT</div>
+        <Link to="/" className="mc-side-brand" aria-label="MY CONNECT home"><span className="mc-logo"><Waypoints size={17} /></span>MY CONNECT</Link>
         <div className="mc-side-org"><strong>{orgLabel}</strong>{subLabel}</div>
         <nav className="mc-nav">
           {navFor(user.role).map((section, i) => (
             <div key={i} style={{ display: 'contents' }}>
               {section.group && <div className="mc-nav-group">{section.group}</div>}
               {section.items.map(({ to, label, icon: Icon }) => (
-                <NavLink key={to} to={to} className={({ isActive }) => {
-                  const p = location.pathname;
-                  const active = to === '/leads' ? p === '/leads' || (p.startsWith('/leads/') && p !== '/leads/import') : isActive;
-                  return active ? 'is-active' : '';
-                }}>
-                  <Icon size={17} /><span>{label}</span>
+                <NavLink key={to} to={to} className={({ isActive }) => (isNavActive(to, location.pathname, isActive) ? 'is-active' : '')}>
+                  {({ isActive }) => (
+                    <>
+                      {isNavActive(to, location.pathname, isActive) && <motion.span layoutId="mc-nav-active" className="mc-nav-active" transition={reduce ? { duration: 0 } : { type: 'spring', stiffness: 520, damping: 40 }} />}
+                      <Icon size={17} /><span>{label}</span>
+                    </>
+                  )}
                 </NavLink>
               ))}
             </div>
@@ -96,13 +99,15 @@ function Shell() {
       </aside>
       <div className="mc-main">
         <TrunkBar onMenu={() => setOpen(true)} />
-        <main className="mc-content"><Outlet /></main>
+        <main className="mc-content"><div key={location.pathname} className="mc-page-enter"><Outlet /></div></main>
       </div>
       <SoftphoneDock />
       <DispositionGate />
     </div>
   );
 }
+
+const isNavActive = (to, p, isActive) => (to === '/leads' ? p === '/leads' || (p.startsWith('/leads/') && p !== '/leads/import') : isActive);
 
 function TrunkBar({ onMenu }) {
   const { user, patchUser } = useAuth();

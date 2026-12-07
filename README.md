@@ -85,8 +85,9 @@ npm start
 
 Or use the `Dockerfile` (one container, data in `/data`), or the `render.yaml` blueprint on Render
 (Docker runtime with a persistent disk for the database and recordings; add `LLM_API_KEY` in the
-dashboard). WebRTC audio between two browsers on different networks may need a TURN server; on the same
-network or on one machine it works as is.
+dashboard). Call audio between two browsers on different networks (for example a phone on mobile data) needs
+a TURN relay: set `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL`, and both ends of a call receive
+them when they connect. On one network, or on one machine, STUN alone works.
 
 ## Architecture
 

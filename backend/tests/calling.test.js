@@ -17,6 +17,8 @@ process.env.TWILIO_ACCOUNT_SID = ''; process.env.TWILIO_AUTH_TOKEN = ''; process
 process.env.DEMO_MODE = 'true';
 process.env.RING_TIMEOUT_MS = '1500';
 process.env.PRESENCE_GRACE_MS = '100';
+process.env.TURN_URLS = 'turn:relay.test:3478,turns:relay.test:5349';
+process.env.TURN_USERNAME = 'demo'; process.env.TURN_CREDENTIAL = 'secret';
 
 const { bootstrap } = await import('../src/app.js');
 const { attachRealtime } = await import('../src/telephony/socket.js');
@@ -104,6 +106,19 @@ test('staff sockets need a valid session', async () => {
 });
 
 let recordedCallId;
+test('both ends of a call get the STUN and TURN servers when they connect', async () => {
+  const s = connect(origin, { auth: { token: tokens.priya }, transports: ['websocket'], forceNew: true });
+  const c = connect(`${origin}/customer`, { transports: ['websocket'], forceNew: true });
+  sockets.push(s, c);
+  const [hello, cfg] = await Promise.all([next(s, 'hello'), next(c, 'rtc:config')]);
+  for (const list of [hello.iceServers, cfg.iceServers]) {
+    assert.ok(list.some(x => [].concat(x.urls).some(u => u.startsWith('stun:'))));
+    const turn = list.find(x => [].concat(x.urls).includes('turn:relay.test:3478'));
+    assert.deepEqual([turn.username, turn.credential], ['demo', 'secret']);
+  }
+  closeAll([s, c]);
+});
+
 test('outbound click-to-call uses the central outgoing number and ends in a mandatory disposition (Rules 2, 8, 9)', async () => {
   const priya = await agent('priya');
   const phone = await handset('+919000000001', true);

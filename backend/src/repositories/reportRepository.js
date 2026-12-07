@@ -16,25 +16,36 @@ export function callTotals(scope, { from, to }) {
       SUM(c.direction = 'inbound') AS inbound, SUM(c.direction = 'outbound') AS outbound,
       SUM(${ANSWERED}) AS answered, SUM(c.status = 'missed') AS missed, SUM(c.status IN ('failed','busy','canceled')) AS failed,
       SUM(c.duration_sec) AS talk_sec, AVG(CASE WHEN ${ANSWERED} THEN c.duration_sec END) AS avg_sec,
-      SUM(c.disposition = 'converted') AS conversions
-    FROM calls c WHERE ${w.sql} AND c.started_at >= ? AND c.started_at < ?`).get(...w.params, from, to);
+      SUM(c.disposition = 'converted') AS conversions,
+      AVG(CASE WHEN r.qa_status = 'done' THEN r.qa_score END) AS qa_avg, SUM(r.qa_status = 'done') AS qa_count
+    FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id
+    WHERE ${w.sql} AND c.started_at >= ? AND c.started_at < ?`).get(...w.params, from, to);
   const total = r.total || 0;
   return {
     total, inbound: r.inbound || 0, outbound: r.outbound || 0,
     answered: r.answered || 0, missed: r.missed || 0, failed: r.failed || 0,
     talkSec: r.talk_sec || 0, avgDurationSec: Math.round(r.avg_sec || 0), conversions: r.conversions || 0,
     answerRate: total ? Math.round(((r.answered || 0) / total) * 1000) / 10 : 0,
+    qaAvg: r.qa_avg == null ? null : Math.round(r.qa_avg), qaCount: r.qa_count || 0,
   };
 }
 
-export function callTrend(scope, { from, to, tz }) {
+const BUCKETS = {
+  day: 'date(c.started_at, ?)',
+  // Monday of the week, in the viewer's timezone.
+  week: "date(c.started_at, ?, 'weekday 0', '-6 days')",
+  month: "strftime('%Y-%m-01', c.started_at, ?)",
+};
+
+/** Calls per day, week or month. `day` is the bucket's first local date (YYYY-MM-DD). */
+export function callTrend(scope, { from, to, tz }, bucket = 'day') {
   const w = scopeWhere(scope, CALL_COLS);
-  return getDb().prepare(`SELECT date(c.started_at, ?) AS day, COUNT(*) AS total,
+  return getDb().prepare(`SELECT ${BUCKETS[bucket] || BUCKETS.day} AS day, COUNT(*) AS total, SUM(c.disposition = 'converted') AS conversions,
       SUM(${ANSWERED}) AS answered, SUM(c.status = 'missed') AS missed, SUM(c.status IN ('failed','busy','canceled')) AS failed,
       SUM(c.direction = 'inbound') AS inbound, SUM(c.direction = 'outbound') AS outbound
     FROM calls c WHERE ${w.sql} AND c.started_at >= ? AND c.started_at < ? GROUP BY day ORDER BY day`)
     .all(tzModifier(tz), ...w.params, from, to)
-    .map(r => ({ day: r.day, total: r.total, answered: r.answered || 0, missed: r.missed || 0, failed: r.failed || 0, inbound: r.inbound || 0, outbound: r.outbound || 0 }));
+    .map(r => ({ day: r.day, total: r.total, conversions: r.conversions || 0, answered: r.answered || 0, missed: r.missed || 0, failed: r.failed || 0, inbound: r.inbound || 0, outbound: r.outbound || 0 }));
 }
 
 export function pipeline(scope) {
@@ -76,16 +87,19 @@ export function employeePerformance(scope, { from, to }) {
       SUM(COALESCE(c.duration_sec, 0)) AS talk_sec, SUM(c.disposition = 'converted') AS conversions,
       (SELECT COUNT(*) FROM leads l WHERE l.assigned_to = u.id AND l.status IN ('new','contacted','interested','follow_up')) AS open_leads,
       (SELECT COUNT(*) FROM follow_ups f WHERE f.employee_id = u.id AND f.status = 'pending' AND f.scheduled_at < ?) AS overdue_followups,
-      (SELECT COUNT(*) FROM follow_ups f WHERE f.employee_id = u.id AND f.status = 'completed' AND f.completed_at >= ? AND f.completed_at < ?) AS followups_done
+      (SELECT COUNT(*) FROM follow_ups f WHERE f.employee_id = u.id AND f.status = 'completed' AND f.completed_at >= ? AND f.completed_at < ?) AS followups_done,
+      (SELECT AVG(r.qa_score) FROM call_recordings r JOIN calls c2 ON c2.id = r.call_id
+        WHERE c2.employee_id = u.id AND r.qa_status = 'done' AND c2.started_at >= ? AND c2.started_at < ?) AS qa_avg
     FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN teams t ON t.id = u.team_id
     LEFT JOIN calls c ON c.employee_id = u.id AND c.started_at >= ? AND c.started_at < ?
     WHERE ${orgWide ? '1 = 1' : w.sql} AND u.is_active = 1 AND u.role IN ('employee','team_leader')
     GROUP BY u.id ORDER BY conversions DESC, answered DESC, u.name`)
-    .all(nowIso(), from, to, from, to, ...(orgWide ? [] : w.params))
+    .all(nowIso(), from, to, from, to, from, to, ...(orgWide ? [] : w.params))
     .map(r => ({
       id: r.id, name: r.name, extension: r.extension, role: r.role, agentStatus: r.agent_status, branchName: r.branch_name, teamName: r.team_name,
       calls: r.calls || 0, answered: r.answered || 0, missed: r.missed || 0, talkSec: r.talk_sec || 0, conversions: r.conversions || 0,
       openLeads: r.open_leads || 0, overdueFollowUps: r.overdue_followups || 0, followUpsDone: r.followups_done || 0,
+      qaAvg: r.qa_avg == null ? null : Math.round(r.qa_avg),
     }));
 }
 
@@ -111,4 +125,26 @@ export function recentCalls(scope, { limit = 8 } = {}) {
     FROM calls c LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id
     WHERE ${w.sql} ORDER BY c.started_at DESC LIMIT ?`).all(...w.params, limit)
     .map(r => ({ id: r.id, direction: r.direction, status: r.status, durationSec: r.duration_sec, disposition: r.disposition, startedAt: r.started_at, customerPhone: r.customer_phone, leadId: r.lead_id, leadName: r.lead_name, employeeName: r.employee_name, extension: r.extension }));
+}
+
+/** The latest calls and follow-ups in scope, newest first, for the live activity feed. */
+export function recentActivity(scope, { limit = 12 } = {}) {
+  const calls = recentCalls(scope, { limit }).map(c => ({ kind: 'call', id: `call:${c.id}`, at: c.startedAt, call: c }));
+  const w = scopeWhere(scope, FU_COLS);
+  const fus = getDb().prepare(`SELECT f.id, f.created_at, f.scheduled_at, f.purpose, f.call_id, l.id AS lead_id, l.name AS lead_name, u.name AS employee_name
+    FROM follow_ups f JOIN leads l ON l.id = f.lead_id LEFT JOIN users u ON u.id = f.employee_id
+    WHERE ${w.sql} ORDER BY f.created_at DESC LIMIT ?`).all(...w.params, limit)
+    .map(r => ({ kind: 'followup', id: `fu:${r.id}`, at: r.created_at, followUp: { id: r.id, scheduledAt: r.scheduled_at, purpose: r.purpose, fromCall: Boolean(r.call_id), leadId: r.lead_id, leadName: r.lead_name, employeeName: r.employee_name } }));
+  return [...calls, ...fus].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, limit);
+}
+
+/** Pending follow-ups that are overdue or due before `dayEnd` (the end of the viewer's today). */
+export function followUpQueue(scope, dayEnd, { limit = 8 } = {}) {
+  const w = scopeWhere(scope, FU_COLS);
+  const now = nowIso();
+  return getDb().prepare(`SELECT f.id, f.scheduled_at, f.purpose, l.id AS lead_id, l.name AS lead_name, l.company, l.status AS lead_status, l.priority,
+      u.name AS employee_name, u.extension
+    FROM follow_ups f JOIN leads l ON l.id = f.lead_id LEFT JOIN users u ON u.id = f.employee_id
+    WHERE ${w.sql} AND f.status = 'pending' AND f.scheduled_at < ? ORDER BY f.scheduled_at LIMIT ?`).all(...w.params, dayEnd, limit)
+    .map(r => ({ id: r.id, scheduledAt: r.scheduled_at, purpose: r.purpose, isOverdue: r.scheduled_at < now, leadId: r.lead_id, leadName: r.lead_name, company: r.company, leadStatus: r.lead_status, priority: r.priority, employeeName: r.employee_name, extension: r.extension }));
 }

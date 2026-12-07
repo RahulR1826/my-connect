@@ -204,3 +204,12 @@ CREATE INDEX IF NOT EXISTS idx_calls_lead          ON calls(lead_id);
 CREATE INDEX IF NOT EXISTS idx_calls_disposition   ON calls(employee_id, disposition_status);
 CREATE INDEX IF NOT EXISTS idx_recordings_branch   ON call_recordings(branch_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_audit_branch        ON audit_events(branch_id, created_at);
+
+-- Monthly conversion goal per branch. Set by the Super Admin or that branch's admin;
+-- without a row the dashboard derives one from recent months.
+CREATE TABLE IF NOT EXISTS branch_targets (
+  branch_id            TEXT PRIMARY KEY REFERENCES branches(id) ON DELETE CASCADE,
+  monthly_conversions  INTEGER NOT NULL CHECK (monthly_conversions BETWEEN 1 AND 100000),
+  updated_by           TEXT REFERENCES users(id) ON DELETE SET NULL,
+  updated_at           TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);

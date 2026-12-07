@@ -122,3 +122,242 @@ test('bad formats and ranges are rejected', async () => {
   assert.equal((await req('chnAdmin', `/reports/agents?format=docx${range}`)).status, 400);
   assert.equal((await req('chnAdmin', '/reports/agents?from=2026-12-10T00:00:00Z&to=2026-12-01T00:00:00Z')).status, 400);
 });
+
+// ── Dashboard: previous period, trend buckets, activity, follow-up queue, QA ─────
+const week = '&from=2026-11-24T18:30:00.000Z&to=2026-12-01T18:30:00.000Z';
+
+test('dashboard compares with the previous period of the same length, in scope', async () => {
+  const d = (await req('chnAdmin', `/dashboard?x=1${week}`)).data;
+  assert.equal(d.previous.range.to, d.range.from);
+  assert.equal(new Date(d.previous.range.to) - new Date(d.previous.range.from), new Date(d.range.to) - new Date(d.range.from));
+  const n = (from, to, where, ...p) => q(`SELECT COUNT(*) AS n FROM calls WHERE ${where} AND started_at >= ? AND started_at < ?`).get(...p, from, to).n;
+  assert.equal(d.previous.calls.total, n(d.previous.range.from, d.previous.range.to, 'branch_id = ?', users.chnAdmin.branchId));
+  assert.equal(d.calls.total, n(d.range.from, d.range.to, 'branch_id = ?', users.chnAdmin.branchId));
+  assert.deepEqual(d.targets, { answerRate: 80, qaScore: 75, followUpsDone: 90 });
+
+  // An employee's previous period counts only their own calls.
+  const mine = (await req('priya', `/dashboard?x=1${week}`)).data;
+  assert.equal(mine.previous.calls.total, n(mine.previous.range.from, mine.previous.range.to, 'employee_id = ?', users.priya.id));
+  assert.equal(mine.performance, undefined);
+});
+
+test('dashboard trend groups by day, week or month', async () => {
+  const days = (await req('chnAdmin', '/dashboard?trend=day')).data;
+  assert.equal(days.trendBucket, 'day');
+  assert.ok(days.trend.length > 0 && days.trend.length <= 14);
+  assert.ok(days.trend.every(t => typeof t.conversions === 'number'));
+  const weeks = (await req('chnAdmin', '/dashboard?trend=week')).data;
+  assert.ok(weeks.trend.length > 0 && weeks.trend.length <= 12);
+  assert.ok(weeks.trend.every(t => new Date(t.day + 'T00:00:00Z').getUTCDay() === 1), 'weeks start on Monday');
+  const months = (await req('super', '/dashboard?trend=month')).data;
+  assert.ok(months.trend.length > 0 && months.trend.length <= 12);
+  assert.ok(months.trend.every(t => t.day.endsWith('-01')));
+  // Buckets add up to the same calls whichever way they are grouped, within the shared window.
+  const sum = rows => rows.reduce((s, r) => s + r.total, 0);
+  assert.ok(sum(weeks.trend) >= sum(days.trend));
+  assert.equal((await req('chnAdmin', '/dashboard?trend=year')).status, 400);
+});
+
+test('dashboard activity and follow-up queue stay in scope (Rule 10)', async () => {
+  const chn = users.chnAdmin.branchId;
+  const blr = (await req('blrAdmin', '/dashboard')).data;
+  const callBranch = id => q('SELECT branch_id FROM calls WHERE id = ?').get(id).branch_id;
+  const fuRow = id => q('SELECT branch_id, employee_id, status, scheduled_at FROM follow_ups WHERE id = ?').get(id);
+  assert.ok(blr.activity.length > 0);
+  for (const a of blr.activity) {
+    const branch = a.kind === 'call' ? callBranch(a.call.id) : fuRow(a.followUp.id).branch_id;
+    assert.equal(branch, users.blrAdmin.branchId);
+    assert.notEqual(branch, chn);
+  }
+  assert.ok(blr.activity.every((a, i, all) => i === 0 || all[i - 1].at >= a.at), 'newest first');
+
+  const mine = (await req('priya', '/dashboard')).data;
+  for (const a of mine.activity) {
+    if (a.kind === 'call') assert.equal(q('SELECT employee_id FROM calls WHERE id = ?').get(a.call.id).employee_id, users.priya.id);
+    else assert.equal(fuRow(a.followUp.id).employee_id, users.priya.id);
+  }
+  for (const f of mine.followUpQueue) {
+    const row = fuRow(f.id);
+    assert.equal(row.employee_id, users.priya.id);
+    assert.equal(row.status, 'pending');
+    assert.equal(f.isOverdue, row.scheduled_at < new Date().toISOString());
+  }
+  const queue = (await req('chnAdmin', '/dashboard')).data.followUpQueue;
+  assert.ok(queue.every(f => fuRow(f.id).branch_id === chn));
+  assert.ok(queue.every((f, i, all) => i === 0 || all[i - 1].scheduledAt <= f.scheduledAt), 'oldest due first');
+});
+
+test('agent board carries each agent\'s average QA score', async () => {
+  const d = (await req('chnAdmin', `/dashboard?x=1${range}`)).data;
+  const avg = id => q(`SELECT AVG(r.qa_score) AS a FROM call_recordings r JOIN calls c ON c.id = r.call_id
+    WHERE c.employee_id = ? AND r.qa_status = 'done' AND c.started_at >= '2026-10-31T18:30:00.000Z' AND c.started_at < '2026-12-31T18:30:00.000Z'`).get(id).a;
+  for (const r of d.performance) {
+    const a = avg(r.id);
+    assert.equal(r.qaAvg, a == null ? null : Math.round(a), r.name);
+  }
+  assert.ok(d.performance.some(r => r.qaAvg != null), 'the demo seed has reviewed calls in Chennai');
+  const scored = q(`SELECT AVG(r.qa_score) AS a FROM call_recordings r JOIN calls c ON c.id = r.call_id
+    WHERE c.branch_id = ? AND r.qa_status = 'done' AND c.started_at >= '2026-10-31T18:30:00.000Z' AND c.started_at < '2026-12-31T18:30:00.000Z'`).get(users.chnAdmin.branchId).a;
+  assert.equal(d.calls.qaAvg, scored == null ? null : Math.round(scored));
+});
+
+// ── Dashboard widgets: CRM and ERP ──────────────────────────────────────────
+const leadRow = id => q('SELECT * FROM leads WHERE id = ?').get(id);
+
+test('lead funnel: stages shrink, rates are stage to stage, lost reasons from dispositions', async () => {
+  for (const win of ['30d', '90d', 'year']) {
+    const f = (await req('chnAdmin', `/dashboard/funnel?window=${win}`)).data;
+    assert.equal(f.window, win);
+    assert.deepEqual(f.stages.map(s => s.key), ['new', 'contacted', 'interested', 'follow_up', 'converted']);
+    f.stages.forEach((s, i) => {
+      if (i === 0) return assert.equal(s.fromPrevious, null);
+      assert.ok(s.count <= f.stages[i - 1].count, `${s.key} is a subset of the stage before`);
+      assert.equal(s.fromPrevious, f.stages[i - 1].count ? Math.round((s.count / f.stages[i - 1].count) * 1000) / 10 : 0);
+    });
+    const cohort = q('SELECT COUNT(*) AS n FROM leads WHERE branch_id = ? AND created_at >= ? AND created_at < ?').get(users.chnAdmin.branchId, f.from, f.to).n;
+    assert.equal(f.stages[0].count, cohort);
+    assert.deepEqual(f.lostReasons.map(r => r.reason), ['not_interested', 'wrong_number', 'dnd_requested']);
+    const lost = q(`SELECT COUNT(*) AS n FROM calls WHERE branch_id = ? AND disposition = 'not_interested' AND started_at >= ? AND started_at < ?`).get(users.chnAdmin.branchId, f.from, f.to).n;
+    assert.equal(f.lostReasons[0].count, lost);
+  }
+  const mine = (await req('priya', '/dashboard/funnel?window=year')).data;
+  const myCohort = q('SELECT COUNT(*) AS n FROM leads WHERE assigned_to = ? AND created_at >= ?').get(users.priya.id, mine.from).n;
+  assert.equal(mine.stages[0].count, myCohort);
+  assert.equal((await req('chnAdmin', '/dashboard/funnel?window=7d')).status, 400);
+});
+
+test('monthly goal: derived until an admin sets it, then scoped and audited', async () => {
+  const d = (await req('chnAdmin', '/dashboard')).data.goal;
+  assert.ok(d.target >= 5);
+  assert.ok(['derived', 'set'].includes(d.targetSource));
+  assert.equal(d.forecast, Math.round((d.achieved / d.daysElapsed) * d.daysInMonth));
+  assert.equal(d.weeks.reduce((s, w) => s + w.conversions, 0), d.achieved);
+
+  assert.equal((await req('chnAdmin', '/dashboard/target', { method: 'PUT', body: { monthlyConversions: 40 } })).status, 200);
+  const after = (await req('chnAdmin', '/dashboard')).data.goal;
+  assert.equal(after.target, 40);
+  assert.equal(after.targetSource, 'set');
+  assert.ok(q(`SELECT 1 FROM audit_events WHERE action = 'target.updated' AND actor_id = ?`).get(users.chnAdmin.id));
+  // A branch admin cannot set another branch; team leaders and employees cannot set any.
+  assert.equal((await req('chnAdmin', '/dashboard/target', { method: 'PUT', body: { branchId: users.blrAdmin.branchId, monthlyConversions: 9 } })).status, 403);
+  assert.equal((await req('chnTl', '/dashboard/target', { method: 'PUT', body: { monthlyConversions: 9 } })).status, 403);
+  assert.equal((await req('priya', '/dashboard/target', { method: 'PUT', body: { monthlyConversions: 9 } })).status, 403);
+  assert.equal((await req('super', '/dashboard/target', { method: 'PUT', body: { branchId: users.blrAdmin.branchId, monthlyConversions: 0 } })).status, 400);
+  // An employee carries a share of the branch goal.
+  const mine = (await req('priya', '/dashboard')).data.goal;
+  assert.equal(mine.share, 'person');
+  assert.ok(mine.target >= 1 && mine.target < 40);
+});
+
+test('going cold: open hot or warm leads, quiet for N days, none booked ahead, in scope', async () => {
+  const d = (await req('chnAdmin', '/dashboard?coldDays=5')).data.coldLeads;
+  assert.equal(d.days, 5);
+  assert.ok(d.items.length <= 8 && d.items.length <= d.total);
+  const cutoff = Date.now() - 5 * 86400000;
+  for (const l of d.items) {
+    const r = leadRow(l.id);
+    assert.equal(r.branch_id, users.chnAdmin.branchId);
+    assert.ok(['hot', 'warm'].includes(r.priority));
+    assert.ok(['new', 'contacted', 'interested', 'follow_up'].includes(r.status));
+    assert.ok(new Date(r.last_call_at || r.created_at).getTime() < cutoff);
+    assert.ok(l.daysSince >= 5);
+  }
+  // Snoozing books a follow-up seven days out, which takes the lead off the list.
+  if (d.items.length) {
+    const lead = d.items[0];
+    const at = new Date(Date.now() + 7 * 86400000).toISOString();
+    assert.equal((await req('chnAdmin', '/follow-ups', { method: 'POST', body: { leadId: lead.id, scheduledAt: at, purpose: 'Snoozed: going cold' } })).status, 201);
+    const again = (await req('chnAdmin', '/dashboard?coldDays=5')).data.coldLeads;
+    assert.ok(!again.items.some(l => l.id === lead.id));
+    assert.equal(again.total, d.total - 1);
+  }
+  const mine = (await req('priya', '/dashboard?coldDays=1')).data.coldLeads;
+  assert.ok(mine.items.every(l => leadRow(l.id).assigned_to === users.priya.id));
+});
+
+test('lead sources: counts, shares and conversion per source, in scope', async () => {
+  const d = (await req('blrAdmin', '/dashboard')).data.sources;
+  const total = q('SELECT COUNT(*) AS n FROM leads WHERE branch_id = ?').get(users.blrAdmin.branchId).n;
+  assert.equal(d.total, total);
+  assert.equal(d.sources.reduce((s, x) => s + x.count, 0), total);
+  for (const s of d.sources) {
+    const n = q('SELECT COUNT(*) AS n, SUM(status = \'converted\') AS c FROM leads WHERE branch_id = ? AND source = ?').get(users.blrAdmin.branchId, s.source);
+    assert.equal(s.count, n.n);
+    assert.equal(s.converted, n.c || 0);
+  }
+  assert.ok(['excel_import', 'csv_import', 'inbound_call', 'manual'].every(k => d.sources.some(s => s.source === k)));
+});
+
+test('this week\'s follow-ups run Monday to Sunday with done and overdue states', async () => {
+  const d = (await req('chnAdmin', '/dashboard')).data.week;
+  assert.equal(d.days.length, 7);
+  assert.equal(new Date(d.days[0] + 'T00:00:00Z').getUTCDay(), 1, 'starts on Monday');
+  for (const f of d.items) {
+    const r = q('SELECT * FROM follow_ups WHERE id = ?').get(f.id);
+    assert.equal(r.branch_id, users.chnAdmin.branchId);
+    assert.ok(r.scheduled_at >= d.from && r.scheduled_at < d.to);
+    assert.notEqual(r.status, 'canceled');
+    assert.equal(f.state, r.status === 'completed' ? 'done' : (r.status === 'missed' || r.scheduled_at < new Date().toISOString()) ? 'overdue' : 'pending');
+    assert.ok(d.days.includes(f.day));
+  }
+  const mine = (await req('priya', '/dashboard')).data.week;
+  assert.ok(mine.items.every(f => q('SELECT employee_id FROM follow_ups WHERE id = ?').get(f.id).employee_id === users.priya.id));
+});
+
+test('team workload: per-agent load and the unassigned queue, for branch admins and team leaders only', async () => {
+  const d = (await req('chnAdmin', '/dashboard')).data.workload;
+  const chn = users.chnAdmin.branchId;
+  assert.ok(d.agents.length > 0);
+  for (const a of d.agents) {
+    assert.equal(q('SELECT branch_id FROM users WHERE id = ?').get(a.id).branch_id, chn);
+    assert.equal(a.openLeads, q(`SELECT COUNT(*) AS n FROM leads WHERE assigned_to = ? AND status IN ('new','contacted','interested','follow_up')`).get(a.id).n);
+  }
+  assert.equal(d.unassignedTotal, q(`SELECT COUNT(*) AS n FROM leads WHERE branch_id = ? AND assigned_to IS NULL AND status IN ('new','contacted','interested','follow_up')`).get(chn).n);
+  assert.ok(d.unassigned.every(l => leadRow(l.id).branch_id === chn && !leadRow(l.id).assigned_to));
+  assert.equal((await req('super', '/dashboard')).data.workload, undefined);
+  assert.equal((await req('priya', '/dashboard')).data.workload, undefined);
+  const tl = (await req('chnTl', '/dashboard')).data.workload;
+  assert.ok(tl.agents.every(a => q('SELECT team_id FROM users WHERE id = ?').get(a.id).team_id === users.chnTl.teamId));
+
+  // Auto-assign: each unassigned lead goes to whoever holds the fewest open leads.
+  if (d.unassignedTotal) {
+    const r = await req('chnAdmin', '/leads/distribute', { method: 'POST', body: { strategy: 'least_loaded', branchId: chn } });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    assert.equal((await req('chnAdmin', '/dashboard')).data.workload.unassignedTotal, 0);
+  }
+});
+
+test('calls per hour: office hours by agent, matching the call log', async () => {
+  const d = (await req('chnAdmin', `/dashboard?x=1${range}`)).data.heatmap;
+  assert.deepEqual(d.hours, [9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  const inHours = d.rows.reduce((s, r) => s + r.total, 0);
+  const all = q(`SELECT COUNT(*) AS n FROM calls WHERE branch_id = ? AND employee_id IS NOT NULL AND started_at >= '2026-10-31T18:30:00.000Z' AND started_at < '2026-12-31T18:30:00.000Z'`).get(users.chnAdmin.branchId).n;
+  assert.equal(inHours + d.outsideHours, all);
+  assert.equal(d.max, Math.max(0, ...d.rows.flatMap(r => r.counts)));
+  const mine = (await req('priya', `/dashboard?x=1${range}`)).data.heatmap;
+  assert.deepEqual(mine.rows.map(r => r.id), [users.priya.id]);
+});
+
+test('customer mood: by branch for the organisation, by team for a branch, shares add up', async () => {
+  const org = (await req('super', `/dashboard?x=1${range}`)).data.mood;
+  assert.equal(org.by, 'branch');
+  const branch = (await req('chnAdmin', `/dashboard?x=1${range}`)).data.mood;
+  assert.equal(branch.by, 'team');
+  for (const r of [...org.rows, ...branch.rows]) {
+    assert.equal(r.positive + r.neutral + r.negative, r.calls);
+    assert.ok(Math.abs(r.positiveShare + r.neutralShare + r.negativeShare - 100) < 0.5);
+  }
+  const chnTeams = new Set(q('SELECT id FROM teams WHERE branch_id = ?').all(users.chnAdmin.branchId).map(t => t.id));
+  assert.ok(branch.rows.every(r => r.id === null || chnTeams.has(r.id)));
+  assert.equal((await req('priya', `/dashboard?x=1${range}`)).data.mood.by, 'self');
+});
+
+test('changing a lead\'s status from the board is scoped, audited and on the timeline', async () => {
+  const mine = q(`SELECT id FROM leads WHERE assigned_to = ? AND status = 'contacted' LIMIT 1`).get(users.priya.id)
+    || q(`SELECT id FROM leads WHERE assigned_to = ? AND status IN ('new','interested','follow_up') LIMIT 1`).get(users.priya.id);
+  const r = await req('priya', `/leads/${mine.id}`, { method: 'PATCH', body: { status: 'interested' } });
+  assert.equal(r.status, 200);
+  assert.ok(q(`SELECT 1 FROM audit_events WHERE action = 'lead.status_changed' AND entity_id = ?`).get(mine.id));
+  const other = q('SELECT id FROM leads WHERE branch_id = ? LIMIT 1').get(users.blrAdmin.branchId);
+  assert.equal((await req('priya', `/leads/${other.id}`, { method: 'PATCH', body: { status: 'interested' } })).status, 404);
+});

@@ -70,6 +70,7 @@ router.patch('/leads/:id', handle((req, res) => {
     ...leadFields(b, { partial: true }),
     status: b.status !== undefined ? oneOf(b.status, 'Status', leads.LEAD_STATUSES, { required: true }) : undefined,
   });
+  if (b.status !== undefined) audit(req, 'lead.status_changed', { entity: 'lead', entityId: lead.id, branchId: lead.branchId, detail: { status: lead.status } });
   res.json({ lead });
 }));
 

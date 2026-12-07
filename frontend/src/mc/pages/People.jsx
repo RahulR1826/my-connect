@@ -40,7 +40,7 @@ function PeopleTab() {
   const { data, error, loading, reload } = useLoad(() => org.users({ q: q || undefined, role: role || undefined, includeInactive: inactive || undefined }), [q, role, inactive]);
   const teams = useLoad(() => org.teams(), []);
   const branches = useLoad(() => (user.role === 'super_admin' ? org.branches() : Promise.resolve({ branches: [] })), []);
-  const [modal, setModal] = useState(null);
+  const [modal, setModal] = useState(() => (new URLSearchParams(window.location.search).get('new') && ['super_admin', 'branch_admin'].includes(user.role) ? { type: 'create' } : null));
   const [secret, setSecret] = useState(null);
 
   return (
@@ -157,7 +157,7 @@ function EditPersonModal({ person, teams, onClose, onDone, onReset }) {
         <Field label="Role"><select className="mc-select" value={f.role} onChange={set('role')}>{roles.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></Field>
         {f.role !== 'branch_admin' && <Field label="Team"><select className="mc-select" value={f.teamId} onChange={set('teamId')}><option value="">No team</option>{teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
       </div>
-      <div className="mc-panel" style={{ padding: 14, background: '#fafbf9' }}>
+      <div className="mc-panel" style={{ padding: 14, background: '#f8f9fc' }}>
         <div className="mc-row">
           <div style={{ flex: 1, minWidth: 200 }}><strong style={{ fontWeight: 500 }}>Account access</strong><div className="mc-cell-sub">{person.isActive ? 'Deactivating signs them out everywhere. Their leads stay; reassign them from Leads.' : 'This account cannot sign in.'}</div></div>
           <Button size="sm" loading={busy === 'reset'} onClick={reset}><KeyRound size={14} />Reset password</Button>
@@ -176,7 +176,7 @@ function PasswordReveal({ title, user, password, onClose }) {
       footer={<><Button onClick={async () => { await navigator.clipboard?.writeText(text); setCopied(true); }}><Copy size={15} />{copied ? 'Copied' : 'Copy details'}</Button><Button variant="primary" onClick={onClose}>Done</Button></>}>
       <dl className="mc-dl">
         <dt>Email</dt><dd>{user.email}</dd>
-        <dt>Password</dt><dd><code style={{ fontSize: 15, fontWeight: 600, background: '#f3f4f1', padding: '2px 8px', borderRadius: 4 }}>{password}</code></dd>
+        <dt>Password</dt><dd><code style={{ fontSize: 15, fontWeight: 600, background: '#f3f5f9', padding: '2px 8px', borderRadius: 4 }}>{password}</code></dd>
         <dt>Extension</dt><dd><Ext>{user.extension}</Ext></dd>
         {user.branchName && <><dt>Branch</dt><dd>{user.branchName}</dd></>}
       </dl>

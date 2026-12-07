@@ -1,8 +1,11 @@
 // Browser audio for simulator calls: microphone, a WebRTC link between the agent's
 // softphone and the Customer phone page, and the call recorder (Rule 5).
 // Signalling travels over Socket.IO as { callId, data: { sdp } | { candidate } }.
+import fixWebmDuration from 'fix-webm-duration';
 
-const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+// The server sends the real list (STUN, plus TURN when configured) when the socket connects.
+let ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+export function setIceServers(list) { if (Array.isArray(list) && list.length) ICE = list; }
 
 let sharedCtx = null;
 function audioContext() {
@@ -112,9 +115,15 @@ export function createRecorder(localStream) {
     startedAt,
     stop: () => new Promise(resolve => {
       if (rec.state === 'inactive') return resolve(chunks.length ? new Blob(chunks, { type: rec.mimeType || 'audio/webm' }) : null);
-      rec.onstop = () => {
+      rec.onstop = async () => {
         sources.forEach(s => { try { s.disconnect(); } catch { /* ok */ } });
-        resolve(chunks.length ? new Blob(chunks, { type: (rec.mimeType || 'audio/webm').split(';')[0] }) : null);
+        if (!chunks.length) return resolve(null);
+        const blob = new Blob(chunks, { type: (rec.mimeType || 'audio/webm').split(';')[0] });
+        // MediaRecorder writes WebM without a duration, so players cannot show the length or seek. Patch it in.
+        if (blob.type === 'audio/webm') {
+          try { return resolve(await fixWebmDuration(blob, Date.now() - startedAt, { logger: false })); } catch { /* keep the original */ }
+        }
+        resolve(blob);
       };
       rec.stop();
     }),

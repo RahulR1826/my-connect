@@ -53,7 +53,7 @@ export default function Leads() {
   const allOnPage = pageIds.length > 0 && pageIds.every(id => selected.has(id));
   const toggle = id => setSelected(s => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
 
-  const [modal, setModal] = useState(null);
+  const [modal, setModal] = useState(() => (params.get('new') ? { type: 'create' } : null));
   const totalAll = data ? Object.values(data.counts).reduce((a, b) => a + b, 0) : 0;
 
   return (

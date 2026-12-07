@@ -17,6 +17,7 @@ import Account from './mc/pages/Account';
 import Calls from './mc/pages/Calls';
 import Reports from './mc/pages/Reports';
 import CustomerPhone from './mc/pages/CustomerPhone';
+import Landing from './mc/pages/Landing';
 
 // The NexusCall AI studio is kept for the Super Admin only and loaded on demand,
 // so its legacy styles and bundles never reach the other roles.
@@ -32,6 +33,7 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
+          <Route path="/" element={<Landing />} />
           <Route path="/login" element={<SignIn />} />
           {/* Public: plays the customer's handset for simulator calls. */}
           <Route path="/phone" element={<CustomerPhone />} />

@@ -7,7 +7,7 @@ import { io } from 'socket.io-client';
 import { Delete, Mic, MicOff, Phone, PhoneIncoming, PhoneOff, Smartphone } from 'lucide-react';
 import { auth } from '../api';
 import { duration, phone as fmt } from '../format';
-import { createLink, ringTone } from '../softphone/media';
+import { createLink, ringTone, setIceServers } from '../softphone/media';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
 const STORE = 'myconnect.handset';
@@ -47,6 +47,7 @@ export default function CustomerPhone() {
   useEffect(() => {
     const s = io('/customer', { path: '/socket.io', transports: ['websocket', 'polling'] });
     socketRef.current = s;
+    s.on('rtc:config', ({ iceServers } = {}) => setIceServers(iceServers));
     s.on('connect', () => {
       setOnline(true);
       // Re-register after a reconnect.

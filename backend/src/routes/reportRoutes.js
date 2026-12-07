@@ -2,11 +2,13 @@
 import { Router } from 'express';
 import { getDb } from '../db/index.js';
 import * as reports from '../repositories/reportRepository.js';
+import * as insights from '../repositories/insightRepository.js';
+import { requireRole } from '../auth/index.js';
 import { reportsFor, runReport } from '../reports/catalog.js';
 import { formatCell, toCsv, toPdf, toXlsx } from '../reports/exporters.js';
 import { audit } from '../services/auditService.js';
 import { handle, httpError } from '../utils/httpError.js';
-import { int, isoDate, oneOf } from '../utils/validate.js';
+import { int, isoDate, onlyKeys, oneOf, text } from '../utils/validate.js';
 
 const router = Router();
 const DAY = 86400000;
@@ -27,23 +29,88 @@ export function parseRange(query) {
   return { from, to, tz };
 }
 
+// Targets the branch card measures against. Shown to managers as progress meters.
+export const DASHBOARD_TARGETS = { answerRate: 80, qaScore: 75, followUpsDone: 90 };
+
+/** Local midnight (as a UTC ISO string) of the day containing `iso`, shifted by `addDays`. */
+function localMidnight(iso, tz, addDays = 0) {
+  const d = new Date(new Date(iso).getTime() + tz * 60000);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + addDays);
+  return new Date(d.getTime() - tz * 60000).toISOString();
+}
+
+/** The trend window: 14 days, 12 weeks (from a Monday) or 12 months (from the 1st), ending with today. */
+export function trendWindow(bucket, { to, tz }, trendDays) {
+  const end = localMidnight(new Date(Date.now()).toISOString(), tz, 1);
+  const last = new Date(Math.min(new Date(to).getTime(), new Date(end).getTime()) - 1).toISOString();
+  if (bucket === 'week') {
+    const local = new Date(new Date(last).getTime() + tz * 60000);
+    const sinceMonday = (local.getUTCDay() + 6) % 7;
+    return { from: localMidnight(last, tz, -sinceMonday - 7 * 11), to: end, tz };
+  }
+  if (bucket === 'month') {
+    const local = new Date(new Date(last).getTime() + tz * 60000);
+    const first = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - 11, 1));
+    return { from: new Date(first.getTime() - tz * 60000).toISOString(), to: end, tz };
+  }
+  return { from: localMidnight(last, tz, 1 - trendDays), to: end, tz };
+}
+
 router.get('/dashboard', handle((req, res) => {
   const range = parseRange(req.query);
-  const trendDays = int(req.query.trendDays, 'trendDays', { min: 1, max: 90, fallback: 7 });
-  const trendRange = { from: new Date(new Date(range.to).getTime() - trendDays * DAY).toISOString(), to: range.to, tz: range.tz };
+  const bucket = oneOf(req.query.trend, 'trend', ['day', 'week', 'month'], { fallback: 'day' });
+  const trendDays = int(req.query.trendDays, 'trendDays', { min: 1, max: 90, fallback: 14 });
+  const len = new Date(range.to) - new Date(range.from);
+  const previous = { from: new Date(new Date(range.from).getTime() - len).toISOString(), to: range.from, tz: range.tz };
   const scope = req.scope;
   const body = {
     range,
     role: scope.role,
     calls: reports.callTotals(scope, range),
-    trend: reports.callTrend(scope, trendRange),
-    pipeline: reports.pipeline(scope),
     followUps: reports.followUpTotals(scope, range),
+    // The same numbers for the period of the same length just before, for the change shown on each tile.
+    previous: { range: previous, calls: reports.callTotals(scope, previous), followUps: reports.followUpTotals(scope, previous) },
+    trend: reports.callTrend(scope, trendWindow(bucket, range, trendDays), bucket),
+    trendBucket: bucket,
+    pipeline: reports.pipeline(scope),
     recentCalls: reports.recentCalls(scope),
+    activity: reports.recentActivity(scope),
+    followUpQueue: reports.followUpQueue(scope, localMidnight(new Date().toISOString(), range.tz, 1)),
+    targets: DASHBOARD_TARGETS,
+    goal: insights.monthlyGoal(scope, range.tz),
+    coldLeads: insights.coldLeads(scope, { days: int(req.query.coldDays, 'coldDays', { min: 1, max: 60, fallback: 5 }) }),
+    sources: insights.leadSources(scope),
+    week: insights.weekFollowUps(scope, range.tz),
+    heatmap: insights.callHeatmap(scope, range),
+    mood: insights.customerMood(scope, range),
   };
+  // The assignment queue is for the people who hand out leads in one branch.
+  if (scope.role === 'branch_admin' || scope.role === 'team_leader') body.workload = insights.teamWorkload(scope, range.tz);
   if (scope.role !== 'employee') body.performance = reports.employeePerformance(scope, range);
   if (scope.role === 'super_admin' && !scope.branchId) body.branches = reports.branchComparison(range);
   res.json(body);
+}));
+
+// Lead funnel over 30 days, 90 days or this year.
+router.get('/dashboard/funnel', handle((req, res) => {
+  const tz = int(req.query.tz, 'tz', { min: -720, max: 840, fallback: 330 });
+  const win = oneOf(req.query.window, 'window', insights.FUNNEL_WINDOWS, { fallback: '30d' });
+  res.json({ window: win, ...insights.leadFunnel(req.scope, insights.funnelWindow(win, tz)) });
+}));
+
+// Monthly conversion goal for a branch. Super Admin for any branch, Branch Admin for their own.
+router.put('/dashboard/target', requireRole('super_admin', 'branch_admin'), handle((req, res) => {
+  const b = req.body || {};
+  onlyKeys(b, ['branchId', 'monthlyConversions'], 'Target');
+  const branchId = req.scope.role === 'super_admin' ? text(b.branchId, 'Branch', { required: true, max: 64 }) : req.scope.branchId;
+  if (req.scope.role === 'branch_admin' && b.branchId && b.branchId !== branchId) throw httpError(403, 'You can only set the target for your own branch');
+  if (!getDb().prepare('SELECT 1 FROM branches WHERE id = ?').get(branchId)) throw httpError(404, 'Branch not found');
+  const monthlyConversions = int(b.monthlyConversions, 'Monthly conversions', { min: 1, max: 100000 });
+  if (monthlyConversions == null) throw httpError(400, 'Enter a monthly conversions target');
+  insights.setBranchTarget(branchId, monthlyConversions, req.user.id);
+  audit(req, 'target.updated', { entity: 'branch', entityId: branchId, branchId, detail: { monthlyConversions } });
+  res.json({ branchId, monthlyConversions });
 }));
 
 // ── Reports: preview on screen, download as CSV / Excel / PDF ────────────────
