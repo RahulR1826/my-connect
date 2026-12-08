@@ -16,7 +16,7 @@ import CallButton from '../softphone/CallButton';
 import { useSoftphone } from '../softphone/SoftphoneContext';
 
 const TYPE_LABEL = {
-  outbound_call: 'Outgoing call', inbound_call: 'Incoming call', ai_call: 'AI call', note: 'Note', follow_up: 'Follow-up',
+  outbound_call: 'Outgoing call', inbound_call: 'Incoming call', ai_call: 'ARIA call (AI)', note: 'Note', follow_up: 'Follow-up',
   transfer: 'Call transferred', status_change: 'Status changed', assignment: 'Owner changed', import: 'Imported',
 };
 
@@ -148,7 +148,7 @@ export default function LeadDetail() {
                       <span className={`mc-direction ${missed ? 'is-missed' : c.direction === 'inbound' ? 'is-inbound' : ''}`}><Icon size={14} /></span>
                       <div className="mc-list-main">
                         <div className="mc-cell-main">{c.disposition ? DISPOSITION_LABEL[c.disposition] : CALL_STATUS_LABEL[c.status]}</div>
-                        <div className="mc-cell-sub">{c.employeeName}{c.extension ? `, ext ${c.extension}` : ''}</div>
+                        <div className="mc-cell-sub">{c.employeeName ? `${c.employeeName}${c.extension ? `, ext ${c.extension}` : ''}` : c.mode?.startsWith('ai_') ? 'ARIA (AI)' : ''}</div>
                         {c.aiSummary && <div className="mc-cell-sub" style={{ marginTop: 3, color: 'var(--ink-2)' }}>{c.aiSummary}</div>}
                       </div>
                       <div style={{ textAlign: 'right' }}>

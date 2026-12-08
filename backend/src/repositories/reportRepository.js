@@ -113,9 +113,13 @@ export function branchComparison({ from, to }) {
       (SELECT COALESCE(SUM(duration_sec), 0) FROM calls c WHERE c.branch_id = b.id AND c.started_at >= ? AND c.started_at < ?) AS talk_sec,
       (SELECT COUNT(*) FROM leads l WHERE l.branch_id = b.id) AS leads,
       (SELECT COUNT(*) FROM leads l WHERE l.branch_id = b.id AND l.status = 'converted') AS converted,
-      (SELECT COUNT(*) FROM follow_ups f WHERE f.branch_id = b.id AND f.status = 'pending' AND f.scheduled_at < ?) AS overdue
-    FROM branches b ORDER BY b.created_at`).all(from, to, from, to, from, to, from, to, nowIso())
-    .map(r => ({ ...r, talkSec: r.talk_sec, conversionRate: r.leads ? Math.round((r.converted / r.leads) * 1000) / 10 : 0 }));
+      (SELECT COUNT(*) FROM follow_ups f WHERE f.branch_id = b.id AND f.status = 'pending' AND f.scheduled_at < ?) AS overdue,
+      (SELECT COALESCE(SUM(deal_value), 0) FROM leads l WHERE l.branch_id = b.id AND l.status = 'converted') AS revenue,
+      (SELECT COALESCE(SUM(deal_value), 0) FROM leads l WHERE l.branch_id = b.id AND l.status IN ('interested','follow_up')) AS pipeline,
+      (SELECT COUNT(*) FROM calls c WHERE c.branch_id = b.id AND c.started_at >= ? AND c.started_at < ? AND c.mode <> 'human') AS ai_calls,
+      (SELECT COUNT(*) FROM users u WHERE u.branch_id = b.id AND u.is_active = 1 AND u.role IN ('employee','team_leader') AND u.agent_status IN ('available','ringing','on_call','wrap_up')) AS online
+    FROM branches b ORDER BY b.created_at`).all(from, to, from, to, from, to, from, to, nowIso(), from, to)
+    .map(r => ({ ...r, talkSec: r.talk_sec, aiCalls: r.ai_calls, conversionRate: r.leads ? Math.round((r.converted / r.leads) * 1000) / 10 : 0 }));
 }
 
 export function recentCalls(scope, { limit = 8 } = {}) {

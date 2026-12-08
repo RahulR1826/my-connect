@@ -36,6 +36,16 @@ export const MIGRATIONS = [
       addColumn(db, 'telephony_config', 'last_provider_error_at', 'TEXT');
     },
   },
+  {
+    id: '2026-12-08-02-aria-crm',
+    up(db) {
+      // ARIA (AI) calls live in the same calls ledger as human calls; these hold what only an AI call has.
+      addColumn(db, 'calls', 'ai_transcript', 'TEXT');     // JSON [{role, content}] of the ARIA conversation
+      addColumn(db, 'calls', 'ai_campaign_id', 'TEXT');    // AI studio campaign that placed the call, if any
+      addColumn(db, 'calls', 'ai_intent', 'TEXT');         // ARIA's final intent label
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_calls_mode ON calls(mode, started_at)`);
+    },
+  },
 ];
 
 export function runMigrations(db) {

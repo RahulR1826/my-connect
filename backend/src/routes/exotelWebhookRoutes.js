@@ -6,6 +6,8 @@ import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { exotelWebhookToken } from '../repositories/telephonyConfigRepository.js';
 import * as exotel from '../telephony/exotel/service.js';
+import { handleAriaStatus } from '../aria/exotelTransport.js';
+import { recordWebhookReceived } from '../repositories/telephonyConfigRepository.js';
 import { logger } from '../utils/logger.js';
 
 const router = Router();
@@ -41,7 +43,13 @@ const safely = fn => (req, res) => {
   }
 };
 
-router.post('/status', verify, safely((req, res) => {
+router.post('/status', verify, async (req, res, next) => {
+  const p = params(req);
+  if (!String(p.CustomField || '').startsWith('aria:')) return next();
+  // ARIA (AI) call placed through AgentStream: the conversation session owns it, not the human call ledger.
+  try { recordWebhookReceived(); await handleAriaStatus(p); res.status(200).json({ ok: true, aria: true }); }
+  catch (e) { res.status(500).type('text/plain').send(''); }
+}, safely((req, res) => {
   const r = exotel.handleStatusCallback(params(req));
   res.status(200).json({ ok: true, ...r });
 }));

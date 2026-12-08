@@ -32,6 +32,9 @@ let onRecordingSaved = () => {};
 export function _setFetch(fn) { fetchImpl = fn; }
 export function setRecordingHandler(fn) { onRecordingSaved = fn; }
 
+/** The configured Exotel client, for ARIA's AgentStream calls. */
+export function ariaExotelClient() { return client(); }
+
 function client() {
   const creds = exotelCredentials();
   if (!creds.complete) throw httpError(409, 'Exotel is selected but its account details are missing. Ask the Super Admin to finish Central telephony.', 'PROVIDER_NOT_CONFIGURED');

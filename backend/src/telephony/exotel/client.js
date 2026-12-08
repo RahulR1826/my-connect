@@ -57,6 +57,23 @@ export function createExotelClient(creds, { fetchImpl = globalThis.fetch, timeou
       if (!data.Call?.Sid) throw new ExotelError('Exotel did not return a call id', { code: 'PROVIDER_BAD_RESPONSE' });
       return data.Call;
     },
+    /**
+     * Connect Voice AI (AgentStream): Exotel calls `from` (the customer) and streams the call audio both ways
+     * to `streamUrl` (wss://). developer.exotel.com/docs/agentstream/connect-voice-ai
+     */
+    async connectStream({ from, callerId, streamUrl, statusCallback, customField, timeLimit }) {
+      const form = {
+        From: from, CallerId: callerId, StreamUrl: streamUrl, StreamType: 'bidirectional', Record: 'true',
+        TimeLimit: timeLimit, CustomField: customField,
+        StatusCallback: statusCallback,
+        StatusCallbackContentType: statusCallback ? 'application/json' : undefined,
+        'StatusCallbackEvents[0]': statusCallback ? 'terminal' : undefined,
+        'StatusCallbackEvents[1]': statusCallback ? 'answered' : undefined,
+      };
+      const data = await request('POST', '/Calls/connect.json', { form });
+      if (!data.Call?.Sid) throw new ExotelError('Exotel did not return a call id', { code: 'PROVIDER_BAD_RESPONSE' });
+      return data.Call;
+    },
     async callDetails(callSid) {
       const data = await request('GET', `/Calls/${encodeURIComponent(callSid)}.json`, { query: { details: 'true' } });
       if (!data.Call) throw new ExotelError('Exotel returned no call details', { code: 'PROVIDER_BAD_RESPONSE' });

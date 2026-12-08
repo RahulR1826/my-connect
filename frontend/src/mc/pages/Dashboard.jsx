@@ -8,6 +8,7 @@ import CallButton from '../softphone/CallButton';
 import { useSoftphone } from '../softphone/SoftphoneContext';
 import { CallHeatmap, CustomerMood, FollowUpsCard, GoingCold, LeadFunnel, LeadSources, LeadsBoard, MonthlyGoal, PageMenus, TeamWorkload } from '../DashboardWidgets';
 import { QaChip } from '../CallInsights';
+import IndiaBranchMap from '../IndiaBranchMap';
 import {
   CALL_STATUS_LABEL, DISPOSITION_LABEL, ROLE_LABEL, STATUS_LABEL, dueLabel, duration, initials, inr, num, phone, rangeFor, relative,
 } from '../format';
@@ -97,6 +98,7 @@ export default function Dashboard() {
             <MonthlyGoal goal={data.goal} onChanged={reload} />
             <LeadFunnel refreshKey={tick} />
           </div>
+          {data.branches && <div className="mc-section"><IndiaBranchMap branches={data.branches} rangeLabel={rangeLabel} /></div>}
           {data.branches && <div className="mc-section"><BranchTable branches={data.branches} /></div>}
           {manager && <div className="mc-section"><Leaderboard rows={data.performance} role={user.role} rangeLabel={rangeLabel} /></div>}
           <div className="mc-dash-grid mc-dash-grid-even mc-section">

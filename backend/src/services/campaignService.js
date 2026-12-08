@@ -1,6 +1,6 @@
 import { getCampaigns, getCampaign, updateCampaign, getCallLogs, updateCallLog } from '../config/database.js';
 import { getContacts, updateContact, isDoNotCall } from './contactService.js';
-import { placePhoneCall, endPhoneCall } from './phoneCallService.js';
+import { placePhoneCall, endPhoneCall, ariaPhoneReady } from './phoneCallService.js';
 import { getTwilioStatus } from './twilioService.js';
 import { getSessionMetadata, getSession, updateSessionMetadata } from './memoryService.js';
 import { logger } from '../utils/logger.js';
@@ -19,7 +19,7 @@ export async function processCampaigns() {
       if (contacts.some(c => ['dialing','queued','ringing','in-progress'].includes(c.status))) continue;
       const next = contacts.find(c => c.status === 'pending');
       if (!next) { await updateCampaign(campaign.id, { status: 'completed' }); continue; }
-      if (!getTwilioStatus().ready) { await updateCampaign(campaign.id, { status: 'paused' }); continue; }
+      if (!ariaPhoneReady()) { await updateCampaign(campaign.id, { status: 'paused' }); continue; }
       const today = localDate(Date.now(), campaign.timezone);
       if ((campaign.startDate || campaign.start_date || '').slice(0,10) > today) continue;
       const dailyLimit = campaign.dailyLimit ?? campaign.daily_limit ?? 500;

@@ -1,3 +1,4 @@
+import { crmDoNotCall } from '../aria/crmBridge.js';
 import { randomUUID } from 'crypto';
 import { listRecords, putRecord } from '../config/database.js';
 
@@ -21,7 +22,8 @@ export async function updateContact(id, updates) {
   const c = (await listRecords('contacts')).find(c => c.id === id);
   if (c) await putRecord('contacts', id, { ...c, ...updates });
 }
-export async function isDoNotCall(phone) { return (await listRecords('dnd')).some(r => r.phone === phone); }
+// One suppression list: ARIA's own DND records and CRM leads marked "do not call".
+export async function isDoNotCall(phone) { return crmDoNotCall(phone) || (await listRecords('dnd')).some(r => r.phone === phone); }
 export async function addDoNotCall(phone) { if (phone) await putRecord('dnd', phone, { phone, createdAt: new Date().toISOString() }); }
 export function contactStats(contacts) {
   const stats = { total: contacts.length, pending: 0, active: 0, completed: 0, failed: 0, skipped: 0 };

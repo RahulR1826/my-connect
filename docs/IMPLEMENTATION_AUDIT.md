@@ -30,7 +30,7 @@ Labels: **DONE** (working and tested here) · **DONE IN CODE, provider verificat
 | Branch isolation | DONE | Unchanged |
 | Reports and exports | DONE | Exotel calls included |
 | AI call review | DONE when `LLM_API_KEY` is set | |
-| ARIA / NexusCall voice agent inside the CRM | PARTIAL | Lives in the separate AI studio with Twilio; not yet in the MY CONNECT call engine (Phase 3) |
+| ARIA / NexusCall voice agent inside the CRM | PARTIAL | Phase 3 CRM link DONE (tested): every finished ARIA call (Twilio phone or browser) is written once into MY CONNECT calls, the matching lead (or a new ai_campaign lead), the lead timeline, follow-ups (confirmed callbacks) and the central DND list (`backend/src/aria/crmBridge.js`, `tests/aria.test.js`). Still separate: ARIA places calls through Twilio, not Exotel; campaign contacts are not yet picked from CRM leads (Phase 4); no inbound overflow (Phase 5) |
 | Plivo | NOT STARTED | Shown as "Not implemented"; refused by the API |
 | Twilio in the MY CONNECT engine | NOT STARTED | Twilio is only used by the legacy AI studio |
 | Flutter mobile apps, FCM push | NOT STARTED | Web app is responsive; employees use their own mobile for live calls |

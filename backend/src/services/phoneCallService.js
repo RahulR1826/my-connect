@@ -6,6 +6,14 @@ import { initSession, getSession, getHistory, getSessionContext, getSessionMetad
 import { saveCallLog, updateCallLog } from '../config/database.js';
 import { generateCallSummary } from './conversationService.js';
 import { updateContact, isDoNotCall } from './contactService.js';
+import { recordAriaCallSafely } from '../aria/crmBridge.js';
+import { ariaTransport, exotelAriaStatus, placeExotelAriaCall } from '../aria/exotelTransport.js';
+import { assertLiveCallAllowed } from './demoGuard.js';
+
+/** Whether ARIA can place phone calls now, through whichever transport is in use (Exotel or Twilio). */
+export function ariaPhoneReady() {
+  return ariaTransport() === 'exotel' ? exotelAriaStatus().ready : getTwilioStatus().ready;
+}
 
 export const TERMINAL = new Set(['completed','busy','no-answer','failed','canceled','interrupted']);
 const finalizing = new Map();
@@ -14,7 +22,7 @@ export async function reconcilePhoneCalls() {
   if (reconciling || !getTwilioStatus().configured) return;
   reconciling=true;
   try { for (const meta of getAllSessions()) {
-    if (meta.channel!=='phone' || meta.finalized || !meta.callSid) continue;
+    if (meta.channel!=='phone' || meta.finalized || !meta.callSid || meta.transport==='exotel') continue;
     try {
       const remote=await fetchRemoteCall(meta.callSid);
       if (TERMINAL.has(remote.status)) await finalizePhoneCall(meta.id,{status:remote.status,duration:remote.duration ? Number(remote.duration) : undefined});
@@ -30,13 +38,15 @@ export async function placePhoneCall(args){
   try{return await placePhoneCallInternal(args);}finally{dialingNumbers.delete(number);}
 }
 async function placePhoneCallInternal({ phone, customerInfo = {}, campaignId = null, contactId = null,callbackId=null,callbackReason='',callbackTimeZone=null }) {
-  const status = getTwilioStatus();
-  if (!status.ready) throw Object.assign(new Error('Phone calling needs valid Twilio credentials and a public HTTPS tunnel. Check System Status.'), { status: 503 });
+  const transport = ariaTransport();
+  if (transport === 'twilio' && !getTwilioStatus().ready) throw Object.assign(new Error('Phone calling needs valid Twilio credentials and a public HTTPS tunnel. Check System Status.'), { status: 503 });
+  if (transport === 'exotel') { const st = exotelAriaStatus(); if (!st.ready) throw Object.assign(new Error(`ARIA over Exotel needs ${st.missing.join(', ')}.`), { status: 503 }); }
   const to = normalizeNumber(phone || customerInfo.phone);
   if (!to) throw Object.assign(new Error('Enter a valid phone number, e.g. +918148645121'), { status: 400 });
   if (await isDoNotCall(to)) throw Object.assign(new Error('This number requested Do Not Call and is blocked.'), { status: 409 });
+  if (transport === 'exotel') assertLiveCallAllowed(to); // public demo: only approved test numbers
   const sessionId = randomUUID();
-  const context = { customerName: customerInfo.name || 'there', customerPhone: to, customerCompany: customerInfo.company || '', customerRole: customerInfo.role || '', campaignId, agentName: 'Aria', campaignName: customerInfo.campaignName || 'NexusCall Demo', campaignObjective: customerInfo.campaignObjective || 'introduce NexusCall and book a 15-minute demo' };
+  const context = { customerName: customerInfo.name || 'there', customerPhone: to, customerCompany: customerInfo.company || '', customerRole: customerInfo.role || '', leadId: customerInfo.leadId || null, campaignId, agentName: 'Aria', campaignName: customerInfo.campaignName || 'NexusCall Demo', campaignObjective: customerInfo.campaignObjective || 'introduce NexusCall and book a 15-minute demo' };
   if(customerInfo.businessName)context.businessName=String(customerInfo.businessName).slice(0,120);
   if(customerInfo.productInfo)context.productInfo=String(customerInfo.productInfo).slice(0,3000);
   Object.assign(context,await getCampaignContext(campaignId));
@@ -45,12 +55,12 @@ async function placePhoneCallInternal({ phone, customerInfo = {}, campaignId = n
   context.callbackId=callbackId;
   initSession(sessionId,context);
   const callLogId = await saveCallLog({ sessionId, campaignId, customerName: context.customerName, customerPhone: to, customerCompany: context.customerCompany, customerRole: context.customerRole, status: 'active', startTime: new Date().toISOString() });
-  updateSessionMetadata(sessionId, { callLogId, contactId,callbackId, channel: 'phone', phoneStatus: 'initiating', emptyTurns: 0 });
+  updateSessionMetadata(sessionId, { callLogId, contactId,callbackId, channel: 'phone', transport, phoneStatus: 'initiating', emptyTurns: 0 });
   try {
     if(callbackId){const row=await getCallback(callbackId);if(row)await saveCallback({...row,callbackSessionId:sessionId,updatedAt:new Date().toISOString()});}
     // Attach the session before dialing so fast callbacks cannot outrun the contact link.
     if (contactId) await updateContact(contactId, { sessionId, status: 'dialing' });
-    const call = await createOutboundCall(to, sessionId);
+    const call = transport === 'exotel' ? await placeExotelAriaCall(to, sessionId) : await createOutboundCall(to, sessionId);
     const current = getSessionMetadata(sessionId);
     updateSessionMetadata(sessionId, { callSid: call.sid, ...(current.phoneStatus === 'initiating' ? { phoneStatus: call.status || 'queued' } : {}) });
     if (contactId) await updateContact(contactId, { callSid: call.sid });
@@ -76,6 +86,12 @@ export async function finalizePhoneCall(sessionId, { status = 'completed', durat
     await updateCallLog(meta.callLogId, { status, duration: dur, summary: JSON.stringify(summary), transcript: JSON.stringify(history), endTime: new Date().toISOString(), intent: meta.intent, sentiment: meta.sentiment, conversationStage: meta.conversationStage, callbackRequested: Boolean(meta.callbackRequested) });
     if (meta.contactId) await updateContact(meta.contactId, { status, duration: dur, intent: meta.intent, sentiment: meta.sentiment, error: meta.error || null, endTime: new Date().toISOString() });
     await completeCallback(meta.callbackId,{status:'completed',phoneStatus:status,duration:dur});
+    // One CRM: the same call ledger, lead, timeline and follow-ups as human calls (exactly once per session).
+    const ctx = getSessionContext(sessionId);
+    recordAriaCallSafely({ sessionId, channel: 'phone', provider: meta.transport === 'exotel' ? 'exotel' : 'twilio', direction: meta.inbound ? 'inbound' : 'outbound', recordingUrl: meta.recordingUrl, status, durationSec: dur, startedAt: meta.startTime, answeredAt: meta.answeredAt, endedAt: new Date().toISOString(),
+      customerPhone: ctx.customerPhone, customerName: ctx.customerName, customerCompany: ctx.customerCompany, leadId: ctx.leadId,
+      campaignId: ctx.campaignId, campaignName: ctx.campaignName, intent: meta.intent, sentiment: meta.sentiment, summary, transcript: history,
+      callbackDueAt: meta.callbackDueAt, callbackReason: ctx.callbackReason });
     updateSessionMetadata(sessionId, { finalized: true, finalizing: false, summary });
   })();
   finalizing.set(sessionId, work);
@@ -86,6 +102,7 @@ export async function endPhoneCall(sessionId) {
   if (!meta.callSid) throw Object.assign(new Error('Call not found'), { status: 404 });
   if (meta.finalized) return;
   // Never claim a remote call ended when Twilio rejected hangup.
-  await hangupCall(meta.callSid);
+  if (meta.transport === 'exotel') { const { ariaExotelClient } = await import('../telephony/exotel/service.js'); await ariaExotelClient().hangup(meta.callSid); }
+  else await hangupCall(meta.callSid);
   await finalizePhoneCall(sessionId, { status: meta.answeredAt ? 'completed' : 'canceled' });
 }

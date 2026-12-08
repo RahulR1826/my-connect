@@ -104,7 +104,7 @@ function CallRow({ c, isManager, isAdmin, showBranch, open, onToggle }) {
           <div className="mc-cell-sub">{c.transferredFromCallId ? 'Transferred in' : c.direction === 'inbound' && c.dialedExtension ? `Dialled ext ${c.dialedExtension}` : ''}</div></td>
         <td>{c.leadId ? <Link to={`/leads/${c.leadId}`} className="mc-cell-main" style={{ color: 'inherit' }}>{c.leadName}</Link> : <span className="mc-cell-main">Unknown caller</span>}
           <div className="mc-cell-sub mc-nowrap">{phone(c.customerPhone)}</div></td>
-        {isManager && <td>{c.employeeName ? <span className="mc-row" style={{ gap: 6, flexWrap: 'nowrap' }}><span className="mc-nowrap">{c.employeeName}</span>{c.extension && <Ext>{c.extension}</Ext>}</span> : <span className="mc-muted">Nobody</span>}</td>}
+        {isManager && <td>{c.employeeName ? <span className="mc-row" style={{ gap: 6, flexWrap: 'nowrap' }}><span className="mc-nowrap">{c.employeeName}</span>{c.extension && <Ext>{c.extension}</Ext>}</span> : c.mode?.startsWith('ai_') ? <span className="mc-mode" title="Handled by ARIA, the AI calling assistant">ARIA (AI)</span> : <span className="mc-muted">Nobody</span>}</td>}
         {showBranch && <td className="mc-muted mc-nowrap">{c.branchCode || '—'}</td>}
         <td className="num">{c.durationSec ? duration(c.durationSec) : <span className="mc-muted">—</span>}</td>
         <td>

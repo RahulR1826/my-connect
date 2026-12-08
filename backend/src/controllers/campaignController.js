@@ -3,7 +3,7 @@ import { saveCampaign, getCampaigns, getCampaign, updateCampaign } from '../conf
 import { getContacts, importContacts, contactStats } from '../services/contactService.js';
 import { parseContacts } from '../services/csvService.js';
 import { getTwilioStatus } from '../services/twilioService.js';
-import { endPhoneCall } from '../services/phoneCallService.js';
+import { endPhoneCall, ariaPhoneReady } from '../services/phoneCallService.js';
 import { getCampaignProfile,saveCampaignProfile } from '../services/campaignProfileService.js';
 
 const wrap = fn => async (req,res,next) => { try { await fn(req,res); } catch (err) { next(err); } };
@@ -43,7 +43,7 @@ export const uploadContacts = wrap(async (req,res) => {
 });
 export const startCampaign = wrap(async (req,res) => {
   const c = await requireCampaign(req.params.id), contacts = await getContacts(c.id);
-  if (!getTwilioStatus().ready) return res.status(503).json({error:'Twilio and the HTTPS tunnel must be ready before starting a campaign'});
+  if (!ariaPhoneReady()) return res.status(503).json({error:'ARIA phone calling is not ready: set up Exotel (or Twilio) and a public HTTPS URL before starting a campaign'});
   if (!contacts.some(c => c.status === 'pending')) return res.status(409).json({error:'No pending contacts. Import a CSV first.'});
   await updateCampaign(c.id,{status:'active'}); res.json({message:'Campaign started. Contacts will be called sequentially.'});
 });

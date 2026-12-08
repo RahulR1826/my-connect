@@ -10,6 +10,7 @@ import {
 import { saveCallLog, updateCallLog, getCallLogs } from '../config/database.js';
 import { logger } from '../utils/logger.js';
 import { addDoNotCall } from '../services/contactService.js';
+import { recordAriaCallSafely } from '../aria/crmBridge.js';
 import { getCampaignContext } from '../services/campaignProfileService.js';
 import { config } from '../config/env.js';
 
@@ -24,6 +25,7 @@ export const startCall = async (req, res, next) => {
       customerCompany: customerInfo.company || customerInfo.customerCompany || '',
       timezone:customerInfo.timezone||'Asia/Kolkata',
       customerRole: customerInfo.role || customerInfo.customerRole || '',
+      leadId: customerInfo.leadId || null,
       campaignId,
       agentName: 'Aria',
       campaignName: customerInfo.campaignName || 'NexusCall Demo',
@@ -187,6 +189,11 @@ export const getSummary = async (req, res, next) => {
       }
     }
 
+    // A browser ARIA session with a real phone number is recorded in the CRM like any other call.
+    recordAriaCallSafely({ sessionId, channel: 'web', status: 'completed', durationSec: duration, startedAt: metadata.startTime,
+      customerPhone: context.customerPhone, customerName: context.customerName, customerCompany: context.customerCompany, leadId: context.leadId,
+      campaignId: context.campaignId, campaignName: context.campaignName, intent: metadata.intent, sentiment: metadata.sentiment, summary, transcript: history,
+      callbackDueAt: metadata.callbackDueAt, callbackReason: context.callbackReason });
     logger.info(`Call completed: ${sessionId} | Duration: ${duration}s | Intent: ${metadata.intent}`);
 
     res.json({
