@@ -6,7 +6,9 @@ import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { exotelWebhookToken } from '../repositories/telephonyConfigRepository.js';
 import * as exotel from '../telephony/exotel/service.js';
-import { handleAriaStatus } from '../aria/exotelTransport.js';
+import { handleAriaStatus, exotelAriaStatus } from '../aria/exotelTransport.js';
+import { getOverflowSettings, overflowDecision } from '../aria/overflow.js';
+import { getKillSwitch } from '../aria/campaignCrm.js';
 import { recordWebhookReceived } from '../repositories/telephonyConfigRepository.js';
 import { logger } from '../utils/logger.js';
 
@@ -65,10 +67,21 @@ router.all('/dial-whom', verify, safely((req, res) => {
   res.status(200).type('text/plain').send(r.number || '');
 }));
 
-// Passthru applet placed after Connect: reports what happened. Always 200 ("Choice A").
-router.all('/passthru', verify, safely((req, res) => {
-  exotel.passthru(params(req));
-  res.status(200).type('text/plain').send('OK');
-}));
+// Passthru applet placed after Connect: reports what happened. 200 for a person answered or a missed call
+// (flow goes to Hangup or a "we will call you back" greeting); 302 when ARIA takes the call (flow goes to the
+// Voicebot / AgentStream applet that streams to /api/telephony/exotel/stream).
+router.all('/passthru', verify, async (req, res) => {
+  let overflow = null;
+  try {
+    const [settings, kill] = await Promise.all([getOverflowSettings(), getKillSwitch()]);
+    const ready = exotelAriaStatus();
+    overflow = () => overflowDecision({ settings, killOn: kill.on, ready });
+  } catch (e) { logger.warn(`ARIA overflow check failed, using the missed-call fallback: ${e.message}`); }
+  safely((rq, rs) => {
+    const r = exotel.passthru(params(rq), { overflow });
+    if (r.outcome === 'overflow') rs.status(302).type('text/plain').send('ARIA');
+    else rs.status(200).type('text/plain').send('OK');
+  })(req, res);
+});
 
 export default router;

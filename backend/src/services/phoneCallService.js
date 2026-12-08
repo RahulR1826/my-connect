@@ -8,6 +8,7 @@ import { generateCallSummary } from './conversationService.js';
 import { updateContact, isDoNotCall } from './contactService.js';
 import { recordAriaCallSafely } from '../aria/crmBridge.js';
 import { scheduleRetry } from '../aria/campaignCrm.js';
+import { releaseAria } from '../aria/overflow.js';
 import { ariaTransport, exotelAriaStatus, placeExotelAriaCall } from '../aria/exotelTransport.js';
 import { assertLiveCallAllowed } from './demoGuard.js';
 
@@ -96,7 +97,8 @@ export async function finalizePhoneCall(sessionId, { status = 'completed', durat
     recordAriaCallSafely({ sessionId, channel: 'phone', provider: meta.transport === 'exotel' ? 'exotel' : 'twilio', direction: meta.inbound ? 'inbound' : 'outbound', recordingUrl: meta.recordingUrl, status, durationSec: dur, startedAt: meta.startTime, answeredAt: meta.answeredAt, endedAt: new Date().toISOString(),
       customerPhone: ctx.customerPhone, customerName: ctx.customerName, customerCompany: ctx.customerCompany, leadId: ctx.leadId,
       campaignId: ctx.campaignId, campaignName: ctx.campaignName, intent: meta.intent, sentiment: meta.sentiment, summary, transcript: history,
-      callbackDueAt: meta.callbackDueAt, callbackReason: ctx.callbackReason });
+      callbackDueAt: meta.callbackDueAt, callbackReason: ctx.callbackReason, parentCallId: meta.parentCallId || null });
+    if (meta.parentCallId) releaseAria(meta.parentCallId);
     updateSessionMetadata(sessionId, { finalized: true, finalizing: false, summary });
   })();
   finalizing.set(sessionId, work);

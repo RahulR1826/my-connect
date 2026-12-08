@@ -23,6 +23,7 @@ import { httpError } from '../../utils/httpError.js';
 import { logger } from '../../utils/logger.js';
 import { EXOTEL_STATUS, OPEN, SUGGESTION_FOR, fromStatesFor } from '../callState.js';
 import * as hub from '../hub.js';
+import { claimForAria } from '../../aria/overflow.js';
 import { agentOnLiveCall, missCall, prepareOutbound, publish, setStatus, userRow } from '../callService.js';
 import { createExotelClient, ExotelError } from './client.js';
 
@@ -268,7 +269,11 @@ export function dialWhom(p) {
 }
 
 // ── Webhook: Passthru after the Connect applet (outcome of an inbound call) ──
-export function passthru(p) {
+/**
+ * opts.overflow(): optional, decides whether a call nobody answered goes to ARIA ({ aria, reason }).
+ * Returns outcome 'overflow' when it did; the webhook then answers 302 so the Exotel flow takes the ARIA branch.
+ */
+export function passthru(p, opts = {}) {
   const db = getDb();
   const sid = String(p.CallSid || '').slice(0, 80);
   if (!sid) throw httpError(400, 'CallSid is required');
@@ -304,13 +309,26 @@ export function passthru(p) {
   // Nobody answered (or the caller hung up): one missed call and one call-back follow-up (the status guard
   // inside missCall's UPDATE plus this event's de-duplication make it exactly once).
   const lastRinging = tried.length ? tried[tried.length - 1] : null;
-  missCall({
-    id: call.id, intendedAgentId: call.dialed_extension ? db.prepare('SELECT id FROM users WHERE extension = ?').get(call.dialed_extension)?.id : null,
-    tried, startedAt: new Date(call.started_at).getTime(), agentId: lastRinging && userRow(lastRinging)?.agent_status === 'ringing' ? lastRinging : null, customerSocketId: null,
-  }, { reason: dialStatus === 'canceled' ? 'abandoned' : 'unanswered' });
+  const intendedAgentId = call.dialed_extension ? db.prepare('SELECT id FROM users WHERE extension = ?').get(call.dialed_extension)?.id : null;
+  const fallback = () => {
+    missCall({
+      id: call.id, intendedAgentId, tried, startedAt: new Date(call.started_at).getTime(),
+      agentId: lastRinging && userRow(lastRinging)?.agent_status === 'ringing' ? lastRinging : null, customerSocketId: null,
+    }, { reason: dialStatus === 'canceled' ? 'abandoned' : 'unanswered' });
+  };
+  // Human routing is exhausted. A caller who hung up is not sent anywhere; otherwise ARIA may take the call.
+  const decision = dialStatus !== 'canceled' && typeof opts.overflow === 'function' ? opts.overflow() : null;
+  if (decision?.aria) {
+    if (lastRinging && userRow(lastRinging)?.agent_status === 'ringing') { setStatus(lastRinging, 'available'); hub.toUser(lastRinging, 'call:canceled', { callId: call.id, reason: 'timeout' }); }
+    claimForAria(call.id, sid, () => { db.prepare("UPDATE calls SET status = 'ringing' WHERE id = ?").run(call.id); fallback(); });
+    publish(call.id);
+    setOutcome(key, 'overflow_aria');
+    return { applied: true, outcome: 'overflow', reason: decision.reason };
+  }
+  fallback();
   db.prepare("UPDATE calls SET provider_status = ?, end_reason = ? WHERE id = ?").run(dialStatus || 'no-answer', dialStatus || 'no-answer', call.id);
   setOutcome(key, 'missed');
-  return { applied: true, outcome: 'missed' };
+  return { applied: true, outcome: 'missed', reason: decision?.reason };
 }
 
 // ── Recordings (provider-side; downloaded and served only through the authorised route) ──

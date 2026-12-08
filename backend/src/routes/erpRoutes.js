@@ -148,6 +148,30 @@ router.get('/telephony-config', requireRole('super_admin'), handle((req, res) =>
   });
 }));
 
+// ARIA inbound overflow (Phase 5): ARIA answers only after human routing found nobody.
+async function overflowView() {
+  const { getOverflowSettings, overflowDecision, activeOverflowCount } = await import('../aria/overflow.js');
+  const { getKillSwitch } = await import('../aria/campaignCrm.js');
+  const { exotelAriaStatus } = await import('../aria/exotelTransport.js');
+  const settings = await getOverflowSettings(), kill = await getKillSwitch(), ready = exotelAriaStatus();
+  const now = overflowDecision({ settings: { ...settings, enabled: true }, killOn: kill.on, ready });
+  const db = getDb();
+  const last7 = db.prepare(`SELECT COUNT(*) AS calls, SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS answered,
+      SUM(CASE WHEN disposition IN ('information_shared','not_interested','interested','callback_requested') THEN 1 ELSE 0 END) AS resolved
+    FROM calls WHERE mode = 'ai_overflow' AND started_at >= ?`).get(new Date(Date.now() - 7 * 86400000).toISOString());
+  return { settings, ready, killSwitch: kill.on, active: activeOverflowCount(), wouldTakeNow: settings.enabled && now.aria, reasonNow: settings.enabled ? now.reason : 'ARIA overflow is off', last7: { calls: last7.calls || 0, answered: last7.answered || 0, resolved: last7.resolved || 0 } };
+}
+router.get('/telephony-config/aria-overflow', requireRole('super_admin'), handle(async (req, res) => res.json(await overflowView())));
+router.put('/telephony-config/aria-overflow', requireRole('super_admin'), handle(async (req, res) => {
+  assertTelephonyEditable(req.user);
+  const b = req.body || {};
+  onlyKeys(b, ['enabled', 'start', 'end', 'timezone', 'maxConcurrent'], 'ARIA overflow');
+  const { saveOverflowSettings } = await import('../aria/overflow.js');
+  const settings = await saveOverflowSettings(b, req.user.id);
+  audit(req, 'telephony.aria_overflow_changed', { entity: 'telephony_config', entityId: 'aria_overflow', branchId: null, detail: { enabled: settings.enabled, start: settings.start, end: settings.end, maxConcurrent: settings.maxConcurrent } });
+  res.json(await overflowView());
+}));
+
 // Checks the Exotel account answers (read-only API call; never places a call).
 router.post('/telephony-config/test', requireRole('super_admin'), handle(async (req, res) => {
   const result = await exotelTestConnection();

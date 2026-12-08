@@ -43,6 +43,8 @@ export const telephony = {
   config: () => data(api.get('/telephony-config')),
   update: body => data(api.put('/telephony-config', body)),
   test: () => data(api.post('/telephony-config/test')),
+  overflow: () => data(api.get('/telephony-config/aria-overflow')),
+  saveOverflow: body => data(api.put('/telephony-config/aria-overflow', body)),
 };
 
 export const crm = {

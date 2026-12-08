@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Lock, PhoneIncoming, PhoneOutgoing, PlugZap, ShieldCheck } from 'lucide-react';
+import { Bot, Copy, Lock, PhoneIncoming, PhoneOutgoing, PlugZap, ShieldCheck } from 'lucide-react';
 import { errorMessage, org, telephony } from '../api';
 import { PROVIDER_LABEL, dateTime, phone } from '../format';
 import { Button, ErrorNote, Ext, Field, Loading, PageHeader, Panel, RoleTag, Signal, useLoad, useToast } from '../ui';
@@ -116,6 +116,7 @@ export default function Telephony() {
           </ul>
         </Panel>
         {config.exotel && <ExotelStatus config={config} />}
+        <AriaOverflow />
         <Panel title="Rules this setup enforces">
           <ul className="mc-stack" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 12, fontSize: 13.5 }}>
             <li className="mc-row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}><Lock size={16} color="var(--line)" style={{ flex: 'none', marginTop: 2 }} /><span>Only the Super Admin can see or change the provider account. Credentials are never shown in full again after saving.</span></li>
@@ -157,7 +158,8 @@ function ExotelStatus({ config }) {
   const rows = urls ? [
     ['Status callback (sent with every outbound call automatically)', urls.status],
     ['Connect applet, dynamic "dial whom" URL (inbound flow)', urls.dialWhom],
-    ['Passthru applet after Connect (inbound flow)', urls.passthru],
+    ['Passthru applet after Connect (inbound flow). Answers 200 normally and 302 when ARIA takes the call', urls.passthru],
+    ...(urls.ariaStream ? [['Voicebot (AgentStream) applet on the Passthru 302 branch: ARIA answers missed calls', urls.ariaStream]] : []),
   ] : [];
   return (
     <Panel title="Exotel connection">
@@ -181,6 +183,45 @@ function ExotelStatus({ config }) {
           </div>
         )) : <p className="mc-dock-warn" style={{ margin: 0 }}>Set PUBLIC_URL on the server (the public https address of this app) to get the webhook URLs Exotel needs.</p>}
         <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>These URLs contain a secret token. Keep them private. Each employee also needs a mobile number on their account: Exotel rings it for every call.</p>
+      </div>
+    </Panel>
+  );
+}
+
+/** Phase 5: ARIA answers incoming calls that no employee could take. Human routing always goes first. */
+function AriaOverflow() {
+  const toast = useToast();
+  const [view, setView] = useState(null), [form, setForm] = useState(null), [saving, setSaving] = useState(false), [err, setErr] = useState('');
+  const load = () => telephony.overflow().then(v => { setView(v); setForm({ enabled: v.settings.enabled, start: v.settings.start, end: v.settings.end, maxConcurrent: v.settings.maxConcurrent }); }).catch(e => setErr(errorMessage(e)));
+  useEffect(() => { load(); }, []);
+  const save = async next => {
+    setSaving(true); setErr('');
+    try { const v = await telephony.saveOverflow({ ...next, maxConcurrent: Number(next.maxConcurrent) }); setView(v); setForm({ enabled: v.settings.enabled, start: v.settings.start, end: v.settings.end, maxConcurrent: v.settings.maxConcurrent }); toast(v.settings.enabled ? 'ARIA overflow is on' : 'ARIA overflow is off'); }
+    catch (e) { setErr(errorMessage(e)); } finally { setSaving(false); }
+  };
+  if (!view || !form) return <Panel title="ARIA answers missed calls">{err ? <ErrorNote error={err} /> : <Loading />}</Panel>;
+  const s = view.settings;
+  return (
+    <Panel title="ARIA answers missed calls" description="When no employee answers an incoming call, ARIA picks up, helps the caller and books a call-back for your team.">
+      <div className="mc-stack" style={{ gap: 12, fontSize: 13.5 }}>
+        <div className="mc-row" style={{ justifyContent: 'space-between' }}>
+          <span className="mc-row" style={{ gap: 8 }}><Bot size={16} /><strong>{s.enabled ? 'On' : 'Off'}</strong><span className="mc-muted">{view.reasonNow}</span></span>
+          <Button variant={s.enabled ? undefined : 'primary'} loading={saving} onClick={() => save({ ...form, enabled: !s.enabled })}>{s.enabled ? 'Turn off' : 'Turn on'}</Button>
+        </div>
+        {!view.ready.ready && <p className="mc-dock-warn" style={{ margin: 0 }}>ARIA cannot answer phone calls yet. Missing: {view.ready.missing.join(', ')}. Callers get the missed-call follow-up instead.</p>}
+        {view.killSwitch && <p className="mc-dock-warn" style={{ margin: 0 }}>The ARIA kill switch is on (AI campaigns page), so ARIA takes no calls.</p>}
+        <div className="mc-row" style={{ gap: 10, alignItems: 'flex-end' }}>
+          <Field label="From"><input className="mc-input" type="time" value={form.start} onChange={e => setForm({ ...form, start: e.target.value })} /></Field>
+          <Field label="Until"><input className="mc-input" type="time" value={form.end} onChange={e => setForm({ ...form, end: e.target.value })} /></Field>
+          <Field label="Calls at once"><input className="mc-input" type="number" min="1" max="10" value={form.maxConcurrent} onChange={e => setForm({ ...form, maxConcurrent: e.target.value })} style={{ width: 90 }} /></Field>
+          <Button loading={saving} onClick={() => save(form)}>Save hours</Button>
+        </div>
+        {err && <ErrorNote error={err} />}
+        <dl className="mc-dl">
+          <dt>Last 7 days</dt><dd>{view.last7.calls} call{view.last7.calls === 1 ? '' : 's'} sent to ARIA, {view.last7.answered} answered, {view.last7.resolved} with a clear outcome</dd>
+          <dt>On a call now</dt><dd>{view.active}</dd>
+        </dl>
+        <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>Order: the dialled extension, the caller's lead owner, then available employees in the branch. ARIA only answers after all of them. Unclear calls and callers who hang up still get a call-back follow-up. Times are {s.timezone}.</p>
       </div>
     </Panel>
   );

@@ -84,7 +84,9 @@ export function exotelWebhookUrls() {
   const token = exotelWebhookToken({ create: true });
   if (!base || !token) return null;
   const u = p => `${base}/api/telephony/exotel/${p}?t=${token}`;
-  return { status: u('status'), dialWhom: u('dial-whom'), passthru: u('passthru') };
+  // ARIA overflow: the Voicebot (AgentStream) applet on the 302 branch of the Passthru streams here.
+  const ws = base.replace(/^http/, 'ws').replace(/^(wss?:\/\/)/, `$1aria:${encodeURIComponent(token)}@`);
+  return { status: u('status'), dialWhom: u('dial-whom'), passthru: u('passthru'), ariaStream: `${ws}/api/telephony/exotel/stream?sample-rate=16000&t=${encodeURIComponent(token)}` };
 }
 
 function map(r) {

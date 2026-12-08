@@ -46,6 +46,13 @@ export const MIGRATIONS = [
       db.exec(`CREATE INDEX IF NOT EXISTS idx_calls_mode ON calls(mode, started_at)`);
     },
   },
+  {
+    id: '2026-12-08-03-aria-overflow',
+    up(db) {
+      // An ARIA overflow call points at the human inbound call nobody answered (same customer, same carrier call).
+      addColumn(db, 'calls', 'parent_call_id', 'TEXT');
+    },
+  },
 ];
 
 export function runMigrations(db) {

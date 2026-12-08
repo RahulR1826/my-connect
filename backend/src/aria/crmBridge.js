@@ -42,19 +42,19 @@ function defaultBranch(db) {
 }
 
 /** The existing lead for this number (the one named, else the most recently active), or a new ai_campaign lead. */
-function resolveLead(db, { leadId, phone, name, company }) {
+function resolveLead(db, { leadId, phone, name, company, branchId, inbound }) {
   if (leadId) {
     const named = db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId);
     if (named && named.phone === phone) return { lead: named, created: false };
   }
   const existing = db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(phone);
   if (existing) return { lead: existing, created: false };
-  const branch = defaultBranch(db);
+  const branch = (branchId && db.prepare("SELECT * FROM branches WHERE id = ? AND status = 'active'").get(branchId)) || defaultBranch(db);
   if (!branch) return { lead: null, created: false };
   const id = newId(); const now = nowIso();
   const cleanName = name && name !== 'there' ? String(name).slice(0, 80) : `Caller ${phone}`;
   db.prepare(`INSERT INTO leads (id, branch_id, name, phone, company, source, status, priority, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, 'ai_campaign', 'new', 'warm', ?, ?)`).run(id, branch.id, cleanName, phone, company ? String(company).slice(0, 120) : null, now, now);
+    VALUES (?, ?, ?, ?, ?, ?, 'new', 'warm', ?, ?)`).run(id, branch.id, cleanName, phone, company ? String(company).slice(0, 120) : null, inbound ? 'inbound_call' : 'ai_campaign', now, now);
   return { lead: db.prepare('SELECT * FROM leads WHERE id = ?').get(id), created: true };
 }
 
@@ -81,7 +81,9 @@ export function recordAriaCall(input) {
     if (status === 'completed' && !customerSpoke && !input.answeredAt) status = 'missed';
     const answered = status === 'completed';
 
-    const { lead, created } = resolveLead(db, { leadId: input.leadId, phone, name: input.customerName, company: input.customerCompany });
+    const inbound = input.direction === 'inbound';
+    const parent = input.parentCallId ? db.prepare('SELECT id, lead_id, branch_id FROM calls WHERE id = ?').get(input.parentCallId) : null;
+    const { lead, created } = resolveLead(db, { leadId: input.leadId || parent?.lead_id, phone, name: input.customerName, company: input.customerCompany, branchId: parent?.branch_id, inbound });
     const disposition = answered
       ? (customerSpoke ? dispositionForIntent(input.intent, { callbackDueAt: input.callbackDueAt }) : null)
       : UNANSWERED_DISPOSITION[status] || null;
@@ -106,6 +108,11 @@ export function recordAriaCall(input) {
       started, answered ? (input.answeredAt || started) : null, input.endedAt || nowIso(),
       `aria_${status}`, JSON.stringify(transcript.slice(-80)), input.campaignId || null, input.intent || null);
     // Exotel records the AI call too; the existing worker downloads it and runs the same AI review as human calls.
+    if (parent) {
+      db.prepare('UPDATE calls SET parent_call_id = ? WHERE id = ?').run(parent.id, id);
+      // The unanswered human call now belongs to the same lead (it may have been an unknown caller).
+      if (lead) db.prepare('UPDATE calls SET lead_id = COALESCE(lead_id, ?), branch_id = COALESCE(branch_id, ?) WHERE id = ?').run(lead.id, lead.branch_id, parent.id);
+    }
     if (provider === 'exotel' && typeof input.recordingUrl === 'string' && /^https:\/\//.test(input.recordingUrl)) {
       db.prepare(`UPDATE calls SET provider_recording_url = ?, recording_status = 'pending', recording_next_at = ? WHERE id = ?`).run(input.recordingUrl, nowIso(), id);
     }
@@ -136,6 +143,16 @@ export function recordAriaCall(input) {
         db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id, dueAt,
           `ARIA handover: interested.${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}${summary.nextAction ? ` Next: ${String(summary.nextAction).slice(0, 120)}` : ''}`.slice(0, 500), now);
+      }
+      // Overflow: a caller nobody answered must not be dropped. Unless ARIA resolved it (or the lead is
+      // closed), the team gets one call-back follow-up, with ARIA's summary when there is one.
+      if (inbound && !CLOSED.includes(nextStatus) && !['not_interested', 'information_shared'].includes(disposition)
+          && !db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id)) {
+        const owner = lead.assigned_to ? db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to) : null;
+        const what = answered ? (disposition ? dispositionByValue[disposition].label.toLowerCase() : 'outcome unclear') : 'caller hung up before speaking with ARIA';
+        db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id, now,
+          `Call back: missed call answered by ARIA (${what}).${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}`.slice(0, 500), now);
       }
       recomputeNextFollowUp(db, lead.id);
     }
