@@ -357,10 +357,13 @@ export async function processRecordings({ limit = 5 } = {}) {
         tx(() => {
           db.prepare(`INSERT OR IGNORE INTO call_recordings (id, call_id, branch_id, employee_id, storage_key, mime_type, size_bytes, duration_sec, qa_status, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`).run(newId(), c.id, c.branch_id, c.employee_id, key, mime, buffer.length, c.duration_sec, nowIso());
+          // An ARIA call may already have a transcript-only review: attach the audio to it and keep its QA.
+          db.prepare(`UPDATE call_recordings SET source = 'audio', storage_key = ?, mime_type = ?, size_bytes = ? WHERE call_id = ? AND source = 'transcript'`)
+            .run(key, mime, buffer.length, c.id);
           db.prepare("UPDATE calls SET recording_status = 'available', recording_attempts = ?, recording_error = NULL, provider_recording_url = ? WHERE id = ?").run(attempt, url, c.id);
         });
         done++;
-        onRecordingSaved(c.id);
+        if (db.prepare('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(c.id)?.qa_status === 'pending') onRecordingSaved(c.id);
       } catch (e) {
         const failed = attempt >= RECORDING_MAX_ATTEMPTS;
         db.prepare(`UPDATE calls SET recording_attempts = ?, recording_error = ?, recording_status = ?, recording_next_at = ? WHERE id = ?`)

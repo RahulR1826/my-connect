@@ -13,6 +13,7 @@ import { addInteraction, recomputeNextFollowUp } from '../repositories/leadRepos
 import { getTelephonyConfig } from '../repositories/telephonyConfigRepository.js';
 import { normalizeNumber } from '../services/twilioService.js';
 import { logger } from '../utils/logger.js';
+import { queueAriaReview } from '../ai/callIntelligence.js';
 
 const CLOSED = ['converted', 'lost', 'dnd'];
 const HANDOVER_MIN = 60;
@@ -162,6 +163,8 @@ export function recordAriaCall(input) {
   if (!result.duplicate) {
     logger.info(`ARIA call recorded in CRM: call ${result.callId}, lead ${result.leadId || 'none'}${result.leadCreated ? ' (new)' : ''}, ${result.disposition || 'no disposition'}`);
     import('../telephony/callService.js').then(m => m.publish(result.callId)).catch(() => {});
+    // Phase 6: ARIA's answered calls get the same seven-point QA as people, from its own labelled transcript.
+    try { queueAriaReview(result.callId); } catch (e) { logger.warn(`ARIA QA could not be queued for ${result.callId}: ${e.message}`); }
   }
   return result;
 }

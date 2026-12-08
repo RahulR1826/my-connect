@@ -996,3 +996,45 @@ form .mc-handset-call { width: 100%; height: 48px; border-radius: 12px; font-wei
   .mc-geo-map { height: 420px; }
 }
 @media (prefers-reduced-motion: reduce) { .mc-geo-flow { animation: none; } .mc-geo-rank button i { transition: none; } }
+
+/* ── Phase 6: wrap-up copilot, QA evidence and review, quality page ───────── */
+.mc-root .mc-copilot-note { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--muted); background: var(--rule-soft); border-radius: var(--r-control); padding: 8px 12px; }
+.mc-root .mc-copilot { border: 1px solid var(--line-wash); border-left: 3px solid var(--line); background: #f7f8fe; border-radius: var(--r-control); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.mc-root .mc-copilot header { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--line-strong); }
+.mc-root .mc-copilot header b { color: var(--ink); font-size: 14px; }
+.mc-root .mc-copilot header .mc-muted { font-size: 12.5px; margin-left: auto; }
+.mc-root .mc-copilot dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 13.5px; }
+.mc-root .mc-copilot dl > div { display: contents; }
+.mc-root .mc-copilot dt { color: var(--muted); }
+.mc-root .mc-copilot dd { margin: 0; color: var(--ink); }
+.mc-root .mc-copilot-quotes { list-style: none; margin: 0; padding: 0 0 0 10px; border-left: 2px solid var(--rule); display: flex; flex-direction: column; gap: 3px; font-size: 13px; color: var(--ink-2); font-style: italic; }
+@media (max-width: 560px) { .mc-root .mc-copilot dl { grid-template-columns: 1fr; } .mc-root .mc-copilot dd { margin-bottom: 4px; } }
+
+.mc-root .mc-qa-checks q { display: block; font-size: 12.5px; color: var(--ink-2); font-style: italic; margin-top: 2px; quotes: '“' '”'; }
+.mc-root .mc-qa-checks q.is-unverified { color: var(--warn); }
+.mc-root .mc-qa-checks q.is-unverified::after { content: '” (not found in the transcript)'; font-style: normal; }
+.mc-root .mc-qa-checks small.mc-qa-meta { font-size: 11.5px; }
+.mc-root .mc-qa-checks small.mc-qa-meta:empty { display: none; }
+.mc-root .mc-qa-review-note { font-size: 12.5px !important; color: var(--ink-2); background: var(--rule-soft); border-radius: var(--r-control); padding: 6px 10px; }
+.mc-root .mc-qa-foot { font-size: 11.5px !important; color: var(--muted); }
+.mc-root .mc-linklike { border: 0; background: none; padding: 0; color: var(--line-strong); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 3px; text-decoration: underline; text-underline-offset: 2px; }
+.mc-root .mc-qa-review { display: flex; flex-direction: column; gap: 12px; }
+.mc-root .mc-qa-review ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mc-root .mc-qa-review li { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 6px 8px; border-radius: var(--r-control); }
+.mc-root .mc-qa-review li.is-changed { background: var(--warn-wash); }
+.mc-root .mc-qa-review li > span { min-width: 220px; flex: 1; font-size: 13px; }
+.mc-root .mc-qa-review li small { display: block; color: var(--muted); font-size: 12px; }
+.mc-root .mc-qa-review .mc-seg button { height: 26px; font-size: 12.5px; }
+.mc-root .mc-qa-history { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.mc-root .mc-qa-history small { display: block; color: var(--ink-2); font-size: 12.5px; }
+
+.mc-root .mc-text-danger { color: var(--danger); }
+.mc-root .mc-quality-grid { align-items: start; }
+.mc-root .mc-checkbars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mc-root .mc-checkbars li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(80px, 1fr) 44px; align-items: center; gap: 12px; font-size: 13px; }
+.mc-root .mc-checkbars li > span:first-child small { display: block; color: var(--muted); font-size: 11.5px; }
+.mc-root .mc-checkbars li > b { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.mc-root .mc-checkbar { height: 8px; background: var(--rule-soft); border-radius: 4px; overflow: hidden; }
+.mc-root .mc-checkbar i { display: block; height: 100%; background: var(--line); border-radius: 0 4px 4px 0; }
+.mc-root .mc-checkbar i.is-warn { background: var(--danger); }
+@media (prefers-reduced-motion: no-preference) { .mc-root .mc-checkbar i { transition: width .4s var(--ease); } }

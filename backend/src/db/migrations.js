@@ -53,6 +53,45 @@ export const MIGRATIONS = [
       addColumn(db, 'calls', 'parent_call_id', 'TEXT');
     },
   },
+  {
+    id: '2026-12-08-04-copilot-qa',
+    up(db) {
+      // Phase 6. A review row can come from audio (a recording) or from ARIA's own labelled transcript (no audio).
+      addColumn(db, 'call_recordings', 'source', "TEXT NOT NULL DEFAULT 'audio'");
+      addColumn(db, 'call_recordings', 'qa_model', 'TEXT');           // scorer version + model id
+      addColumn(db, 'call_recordings', 'qa_scored_at', 'TEXT');
+      addColumn(db, 'call_recordings', 'qa_ai_score', 'INTEGER');     // the model's score, kept when a supervisor overrides
+      addColumn(db, 'call_recordings', 'qa_review_status', "TEXT NOT NULL DEFAULT 'unreviewed'"); // unreviewed | confirmed | overridden
+      addColumn(db, 'call_recordings', 'qa_reviewed_by', 'TEXT');
+      addColumn(db, 'call_recordings', 'qa_reviewed_at', 'TEXT');
+      db.exec(`
+        -- Wrap-up copilot: what the AI suggested for a human call, and what the employee did with it.
+        CREATE TABLE IF NOT EXISTS call_copilot (
+          call_id     TEXT PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
+          status      TEXT NOT NULL CHECK (status IN ('pending','ready','failed','unavailable')),
+          suggestion  TEXT,
+          model       TEXT,
+          created_at  TEXT NOT NULL,
+          decision    TEXT,
+          decided_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+          decided_at  TEXT
+        );
+        -- Audit history of QA score reviews (confirm or override) by supervisors.
+        CREATE TABLE IF NOT EXISTS qa_score_changes (
+          id          TEXT PRIMARY KEY,
+          call_id     TEXT NOT NULL REFERENCES calls(id) ON DELETE CASCADE,
+          changed_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+          kind        TEXT NOT NULL CHECK (kind IN ('confirmed','overridden')),
+          old_score   INTEGER,
+          new_score   INTEGER,
+          old_checks  TEXT,
+          new_checks  TEXT,
+          reason      TEXT,
+          created_at  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_qa_changes_call ON qa_score_changes(call_id, created_at);`);
+    },
+  },
 ];
 
 export function runMigrations(db) {

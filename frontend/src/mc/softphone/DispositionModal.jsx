@@ -1,8 +1,11 @@
-import { useEffect, useMemo, useState } from 'react';
-import { errorMessage } from '../api';
-import { CALL_STATUS_LABEL, duration, phone, toLocalInput } from '../format';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Loader2, Sparkles } from 'lucide-react';
+import { calls, errorMessage } from '../api';
+import { CALL_STATUS_LABEL, dateTime, duration, phone, toLocalInput } from '../format';
 import { Button, ErrorNote, Field, Modal, useToast } from '../ui';
 import { useSoftphone } from './SoftphoneContext';
+
+const LEAD_STATUS = { new: 'New', contacted: 'Contacted', interested: 'Interested', follow_up: 'Follow-up', converted: 'Converted', lost: 'Lost', dnd: 'Do not call' };
 
 const tomorrowAt11 = () => { const d = new Date(Date.now() + 86400000); d.setHours(11, 0, 0, 0); return toLocalInput(d); };
 
@@ -29,11 +32,32 @@ function DispositionModal({ call, total }) {
   const [leadName, setLeadName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [copilot, setCopilot] = useState(null); // the AI suggestion, when one is ready
+  const [copilotAction, setCopilotAction] = useState(null); // 'applied' | 'dismissed'
 
   const def = sp.dispositions.find(d => d.value === value);
   const needsFollowUp = Boolean(def?.requiresFollowUp);
   const canFollowUp = needsFollowUp || Boolean(def?.suggestFollowUp);
-  useEffect(() => { setSchedule(needsFollowUp); }, [needsFollowUp]);
+  const keepSchedule = useRef(false);
+  useEffect(() => {
+    if (keepSchedule.current) { keepSchedule.current = false; return; }
+    setSchedule(needsFollowUp);
+  }, [needsFollowUp]);
+
+  /** Fills the form from the suggestion. Nothing is saved: the employee still checks it and presses Save. */
+  const applySuggestion = s => {
+    const next = sp.dispositions.find(d => d.value === s.disposition);
+    if (Boolean(next?.requiresFollowUp) !== needsFollowUp) keepSchedule.current = true;
+    setValue(s.disposition);
+    const parts = [s.intent && `Wants: ${s.intent}.`, s.objections?.length && `Raised: ${s.objections.join('; ')}.`, s.nextAction].filter(Boolean);
+    if (parts.length) setNotes(parts.join(' ').slice(0, 2000));
+    if (s.followUp) {
+      setSchedule(true);
+      if (s.followUp.at) setWhen(toLocalInput(new Date(s.followUp.at)));
+      if (s.followUp.purpose) setPurpose(s.followUp.purpose);
+    } else setSchedule(Boolean(next?.requiresFollowUp));
+    setCopilotAction('applied');
+  };
 
   const submit = async e => {
     e.preventDefault();
@@ -44,6 +68,7 @@ function DispositionModal({ call, total }) {
       if (notes.trim()) body.notes = notes.trim();
       if (!call.leadId && leadName.trim()) body.leadName = leadName.trim();
       if (canFollowUp && schedule) { body.followUpAt = new Date(when).toISOString(); if (purpose.trim()) body.followUpPurpose = purpose.trim(); }
+      if (copilot) body.copilotAction = copilotAction || 'ignored';
       const r = await sp.submitDisposition(call.id, body);
       toast(r.followUpId ? 'Saved to the CRM, with a follow-up' : 'Saved to the CRM');
     } catch (err) { setError(errorMessage(err)); setBusy(false); }
@@ -61,6 +86,10 @@ function DispositionModal({ call, total }) {
       description={`${facts}. Required before your next call${total > 1 ? ` (${total} calls waiting)` : ''}.`}>
       <form className="mc-stack" onSubmit={submit}>
         <ErrorNote error={error} />
+        {answered && (
+          <CopilotPanel callId={call.id} dispositions={sp.dispositions} action={copilotAction} onReady={setCopilot}
+            onApply={applySuggestion} onDismiss={() => setCopilotAction('dismissed')} />
+        )}
         {!call.leadId && (
           <Field label="Customer name" hint="This number isn't in the CRM yet. Saving creates a lead for it.">
             <input className="mc-input" maxLength={80} value={leadName} onChange={e => setLeadName(e.target.value)} placeholder="e.g. Ravi Kumar" />
@@ -93,6 +122,66 @@ function DispositionModal({ call, total }) {
         </div>
       </form>
     </Modal>
+  );
+}
+
+/**
+ * Phase 6 wrap-up copilot. Shows the AI's reading of the call once the recording has been reviewed.
+ * It is advice: it only fills the form when the employee asks, and the server saves only what they submit.
+ * If the AI is off or fails, this says so in one line and the form works as before.
+ */
+function CopilotPanel({ callId, dispositions, action, onReady, onApply, onDismiss }) {
+  const sp = useSoftphone();
+  const [state, setState] = useState({ status: 'none' });
+  const load = useCallback(() => calls.copilot(callId).then(d => { setState(d); if (d.status === 'ready') onReady(d.suggestion); }).catch(() => setState({ status: 'failed' })), [callId, onReady]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => sp.subscribe('call:analysed', e => { if (e?.callId === callId) load(); }), [sp, callId, load]);
+  const waiting = state.status === 'none' || state.status === 'pending';
+  useEffect(() => { // fallback if the live event is missed: check again every 8 s for up to 3 minutes
+    if (!waiting) return undefined;
+    const started = Date.now();
+    const t = setInterval(() => { if (Date.now() - started > 180000) clearInterval(t); else load(); }, 8000);
+    return () => clearInterval(t);
+  }, [waiting, load]);
+
+  if (state.status === 'none' && state.aiEnabled === false) return null;
+  if (waiting) {
+    return <p className="mc-copilot-note" role="status"><Loader2 size={14} className="mc-spin" aria-hidden="true" />The AI is reviewing the recording. You can fill in the form now. A suggestion appears here if it is ready first.</p>;
+  }
+  if (state.status !== 'ready' || !state.suggestion) {
+    return <p className="mc-copilot-note" role="status">{state.status === 'unavailable' && !state.aiEnabled ? 'AI suggestions are off on this server.' : 'No AI suggestion for this call.'} Fill in the form as usual.</p>;
+  }
+  if (action === 'dismissed') return <p className="mc-copilot-note">Suggestion dismissed.</p>;
+
+  const s = state.suggestion;
+  const label = dispositions.find(d => d.value === s.disposition)?.label || s.disposition;
+  const quotes = (s.evidence || []).filter(e => e.verified);
+  return (
+    <section className="mc-copilot" aria-label="AI suggestion">
+      <header>
+        <Sparkles size={15} aria-hidden="true" />
+        <b>AI suggestion</b>
+        {s.confidence != null && <span className="mc-muted" title="The model's own estimate of how sure it is. It is not a measured accuracy.">Model's estimate: {Math.round(s.confidence * 100)}% sure</span>}
+      </header>
+      <dl>
+        <div><dt>Outcome</dt><dd><strong>{label}</strong>{s.leadStatusAfter && <span className="mc-muted">, lead becomes {LEAD_STATUS[s.leadStatusAfter] || s.leadStatusAfter}</span>}</dd></div>
+        {s.intent && <div><dt>Customer wants</dt><dd>{s.intent}</dd></div>}
+        {s.objections?.length > 0 && <div><dt>Raised</dt><dd>{s.objections.join('; ')}</dd></div>}
+        {s.nextAction && <div><dt>Next step</dt><dd>{s.nextAction}</dd></div>}
+        {s.followUp && <div><dt>Follow-up</dt><dd>{s.followUp.at ? dateTime(s.followUp.at) : 'Recommended, pick a time'}{s.followUp.purpose ? `: ${s.followUp.purpose}` : ''}</dd></div>}
+      </dl>
+      {quotes.length > 0 && (
+        <ul className="mc-copilot-quotes" aria-label="What the customer said">
+          {quotes.map(q => <li key={q.quote}>“{q.quote}”</li>)}
+        </ul>
+      )}
+      <div className="mc-row">
+        {action === 'applied'
+          ? <span className="mc-muted">Form filled from the suggestion. Check it, change anything, then save.</span>
+          : <><Button size="sm" variant="primary" type="button" onClick={() => onApply(s)}>Use suggestion</Button>
+            <Button size="sm" type="button" onClick={onDismiss}>Dismiss</Button></>}
+      </div>
+    </section>
   );
 }
 

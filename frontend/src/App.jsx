@@ -16,6 +16,7 @@ import Audit from './mc/pages/Audit';
 import Account from './mc/pages/Account';
 import Calls from './mc/pages/Calls';
 import Reports from './mc/pages/Reports';
+import Quality from './mc/pages/Quality';
 import CustomerPhone from './mc/pages/CustomerPhone';
 import Landing from './mc/pages/Landing';
 
@@ -46,6 +47,7 @@ export default function App() {
               <Route path="/follow-ups" element={<FollowUps />} />
               <Route path="/calls" element={<Calls />} />
               <Route path="/reports" element={<Reports />} />
+              <Route path="/quality" element={<Quality />} />
               <Route path="/recordings" element={<Only roles={ADMINS}><Calls vault key="vault" /></Only>} />
               <Route path="/people" element={<Only roles={MANAGERS}><People /></Only>} />
               <Route path="/branches" element={<Only roles={['super_admin']}><Branches /></Only>} />

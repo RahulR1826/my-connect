@@ -7,7 +7,7 @@
     "dev": "concurrently -n \"BACKEND,FRONTEND\" -c \"blue,cyan\" \"npm run dev:backend\" \"npm run dev:frontend\"",
     "dev:backend": "cd backend && node --env-file-if-exists=.env src/server.js",
     "dev:frontend": "cd frontend && npx vite",
-    "test": "cd backend && node --test tests/erp.test.js tests/calling.test.js tests/reports.test.js tests/ai.test.js tests/exotel.test.js tests/aria.test.js tests/aria-exotel.test.js tests/campaign-crm.test.js tests/aria-overflow.test.js && node tests/api.test.js && cd ../frontend && node tests/voice.test.mjs",
+    "test": "cd backend && node --test tests/erp.test.js tests/calling.test.js tests/reports.test.js tests/ai.test.js tests/exotel.test.js tests/aria.test.js tests/aria-exotel.test.js tests/campaign-crm.test.js tests/aria-overflow.test.js tests/copilot-qa.test.js && node tests/api.test.js && cd ../frontend && node tests/voice.test.mjs",
     "test:erp": "cd backend && node --test --test-reporter=spec tests/erp.test.js",
     "build": "cd frontend && npx vite build",
     "install:all": "cd backend && npm install && cd ../frontend && npm install",

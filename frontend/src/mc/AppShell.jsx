@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
-  AudioLines, Building2, Disc3, FileBarChart, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone,
+  AudioLines, Building2, Disc3, FileBarChart, Gauge, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone,
   PhoneIncoming, PhoneOutgoing, ScrollText, Settings2, Sparkles, Users, Waypoints,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -21,10 +21,11 @@ export function navFor(role) {
   const callLog = { to: '/calls', label: role === 'employee' ? 'My calls' : 'Calls', icon: PhoneCall };
   const recordings = { to: '/recordings', label: 'Recordings', icon: Disc3 };
   const reportsNav = { to: '/reports', label: role === 'employee' ? 'My reports' : 'Reports', icon: FileBarChart };
+  const qualityNav = { to: '/quality', label: role === 'employee' ? 'My call quality' : 'Call quality', icon: Gauge };
   switch (role) {
     case 'super_admin':
       return [
-        { items: [overview, leads, followUps, callLog, recordings, reportsNav] },
+        { items: [overview, leads, followUps, callLog, recordings, reportsNav, qualityNav] },
         { group: 'Organisation', items: [
           { to: '/branches', label: 'Branches', icon: Building2 },
           { to: '/people', label: 'People & extensions', icon: Users },
@@ -39,16 +40,16 @@ export function navFor(role) {
       ];
     case 'branch_admin':
       return [
-        { items: [overview, leads, { to: '/leads/import', label: 'Import leads', icon: FileUp }, followUps, callLog, recordings, reportsNav] },
+        { items: [overview, leads, { to: '/leads/import', label: 'Import leads', icon: FileUp }, followUps, callLog, recordings, reportsNav, qualityNav] },
         { group: 'Branch', items: [
           { to: '/people', label: 'People & teams', icon: Users },
           { to: '/audit', label: 'Audit log', icon: ScrollText },
         ] },
       ];
     case 'team_leader':
-      return [{ items: [overview, leads, followUps, callLog, reportsNav, { to: '/people', label: 'My team', icon: Users }] }];
+      return [{ items: [overview, leads, followUps, callLog, reportsNav, qualityNav, { to: '/people', label: 'My team', icon: Users }] }];
     default:
-      return [{ items: [overview, leads, followUps, callLog, reportsNav] }];
+      return [{ items: [overview, leads, followUps, callLog, reportsNav, qualityNav] }];
   }
 }
 

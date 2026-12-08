@@ -10,13 +10,14 @@ import { isAdmin, scopeWhere } from '../auth/scope.js';
 import { httpError, notFound } from '../utils/httpError.js';
 import { DISPOSITION_VALUES, dispositionByValue, nextLeadStatus } from '../domain/dispositions.js';
 import { addInteraction, recomputeNextFollowUp } from './leadRepository.js';
+import { recordCopilotDecision } from '../ai/callIntelligence.js';
 
 export const CALL_COLS = { branch: 'c.branch_id', team: 'c.team_id', owner: 'c.employee_id' };
 const CLOSED = ['converted', 'lost', 'dnd'];
 
 const SELECT = `SELECT c.*, l.name AS lead_name, l.company AS lead_company, l.status AS lead_status, l.priority AS lead_priority,
     u.name AS employee_name, b.name AS branch_name, b.code AS branch_code,
-    r.id AS recording_id, r.duration_sec AS recording_duration, r.size_bytes AS recording_size, r.qa_status, r.qa_score
+    r.id AS recording_id, r.source AS recording_source, r.duration_sec AS recording_duration, r.size_bytes AS recording_size, r.qa_status, r.qa_score, r.qa_review_status
   FROM calls c
   LEFT JOIN leads l ON l.id = c.lead_id
   LEFT JOIN users u ON u.id = c.employee_id
@@ -36,10 +37,10 @@ export function mapCall(r, { admin = false } = {}) {
     employeeId: r.employee_id, employeeName: r.employee_name || null, extension: r.extension, dialedExtension: r.dialed_extension,
     durationSec: r.duration_sec, ringSec: r.ring_sec, transferredFromCallId: r.transferred_from_call_id,
     aiSummary: r.ai_summary || null, aiSentiment: r.ai_sentiment || null,
-    qa: r.qa_status ? { status: r.qa_status, score: r.qa_score ?? null } : null,
+    qa: r.qa_status ? { status: r.qa_status, score: r.qa_score ?? null, reviewStatus: r.qa_review_status || 'unreviewed' } : null,
     startedAt: r.started_at, answeredAt: r.answered_at, endedAt: r.ended_at,
   };
-  if (admin) out.recording = r.recording_id ? { id: r.recording_id, durationSec: r.recording_duration, sizeBytes: r.recording_size, qaStatus: r.qa_status, qaScore: r.qa_score } : null;
+  if (admin) out.recording = r.recording_id && r.recording_source !== 'transcript' ? { id: r.recording_id, durationSec: r.recording_duration, sizeBytes: r.recording_size, qaStatus: r.qa_status, qaScore: r.qa_score } : null;
   return out;
 }
 
@@ -58,7 +59,7 @@ export function listCalls(scope, f = {}, { pageSize = 25, offset = 0 } = {}) {
   if (f.disposition) { where.push('c.disposition = ?'); params.push(f.disposition); }
   if (f.from) { where.push('c.started_at >= ?'); params.push(f.from); }
   if (f.to) { where.push('c.started_at < ?'); params.push(f.to); }
-  if (f.recorded) where.push('r.id IS NOT NULL');
+  if (f.recorded) where.push("r.id IS NOT NULL AND r.source = 'audio'");
   if (f.q) {
     where.push('(l.name LIKE ? OR c.customer_phone LIKE ? OR u.name LIKE ? OR c.extension = ?)');
     const like = `%${f.q.replace(/[%_]/g, '')}%`;
@@ -140,6 +141,8 @@ export function submitDisposition(user, id, input) {
     const lead = ensureLeadForCall(db, call, { owner, name: input.leadName });
     const now = nowIso();
     db.prepare(`UPDATE calls SET disposition = ?, disposition_notes = ?, disposition_status = 'done' WHERE id = ?`).run(value, input.notes || null, id);
+    // Phase 6: the employee's own choice is what was saved above; this only logs how it compares with the AI suggestion.
+    const copilot = recordCopilotDecision(db, id, user.id, { action: input.copilotAction, disposition: value, followUpAt: input.followUpAt, notes: input.notes });
 
     let followUpId = null;
     let nextStatus = null;
@@ -169,7 +172,7 @@ export function submitDisposition(user, id, input) {
       recomputeNextFollowUp(db, lead.id);
     }
     const remaining = db.prepare(`SELECT COUNT(*) AS n FROM calls WHERE employee_id = ? AND disposition_status = 'awaiting_disposition'`).get(user.id).n;
-    return { call: callView(id, db), leadId: lead?.id || null, leadStatus: nextStatus, followUpId, remaining };
+    return { call: callView(id, db), leadId: lead?.id || null, leadStatus: nextStatus, followUpId, remaining, copilot };
   });
 }
 
@@ -223,7 +226,7 @@ export function recordingForPlayback(scope, callId) {
   const w = scopeWhere(scope, CALL_COLS);
   const row = getDb().prepare(`SELECT r.*, c.branch_id AS call_branch, l.name AS lead_name, u.name AS employee_name
     FROM call_recordings r JOIN calls c ON c.id = r.call_id LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id
-    WHERE r.call_id = ? AND ${w.sql}`).get(callId, ...w.params);
+    WHERE r.call_id = ? AND r.source = 'audio' AND ${w.sql}`).get(callId, ...w.params);
   if (!row) throw notFound('Recording');
   const file = path.join(recordingsDir(), path.basename(row.storage_key));
   if (!existsSync(file)) throw notFound('Recording file');

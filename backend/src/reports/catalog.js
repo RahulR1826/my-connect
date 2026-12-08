@@ -194,11 +194,11 @@ export const REPORTS = {
     description: 'AI quality score, customer mood, summary and coaching for each recorded call.',
     build(scope, { from, to }) {
       const w = scopeWhere(scope, CALL_COLS);
-      const rows = getDb().prepare(`SELECT c.started_at, c.ai_summary, c.ai_sentiment, r.qa_score, r.qa_summary, l.name AS lead_name, u.name AS employee_name, c.extension
+      const rows = getDb().prepare(`SELECT c.started_at, c.mode, c.ai_summary, c.ai_sentiment, r.qa_score, r.qa_summary, l.name AS lead_name, u.name AS employee_name, c.extension
         FROM call_recordings r JOIN calls c ON c.id = r.call_id LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id
         WHERE ${w.sql} AND r.qa_status = 'done' AND c.started_at >= ? AND c.started_at < ? ORDER BY c.started_at DESC LIMIT ?`).all(...w.params, from, to, MAX_ROWS)
         .map(r => ({
-          when: r.started_at, employee: r.employee_name || '', extension: r.extension || '', customer: r.lead_name || 'Unknown caller',
+          when: r.started_at, employee: r.employee_name || (String(r.mode).startsWith('ai_') ? 'ARIA (AI)' : ''), extension: r.extension || '', customer: r.lead_name || 'Unknown caller',
           score: r.qa_score, mood: { positive: 'Positive', neutral: 'Neutral', negative: 'Negative' }[r.ai_sentiment] || '',
           summary: r.ai_summary || '', coaching: r.qa_summary || '',
         }));

@@ -6,7 +6,8 @@ import { isAdmin, isManager } from '../auth/scope.js';
 import * as callsRepo from '../repositories/callRepository.js';
 import * as live from '../telephony/callService.js';
 import { DISPOSITIONS } from '../domain/dispositions.js';
-import { aiAvailable, insightsRow, queueAnalysis, resetAnalysis } from '../ai/callIntelligence.js';
+import { aiAvailable, copilotFor, insightsRow, queueAnalysis, resetAnalysis } from '../ai/callIntelligence.js';
+import { qaHistory, qaReport, reviewQa } from '../repositories/qaRepository.js';
 import { audit } from '../services/auditService.js';
 import { getDb } from '../db/index.js';
 import { getTelephonyConfig } from '../repositories/telephonyConfigRepository.js';
@@ -80,13 +81,14 @@ router.get('/calls/:id', handle((req, res) => res.json({ call: callsRepo.getCall
 /** Rule 8 + 9. */
 router.post('/calls/:id/disposition', handle((req, res) => {
   const b = req.body || {};
-  onlyKeys(b, ['disposition', 'notes', 'followUpAt', 'followUpPurpose', 'leadName'], 'Disposition');
+  onlyKeys(b, ['disposition', 'notes', 'followUpAt', 'followUpPurpose', 'leadName', 'copilotAction'], 'Disposition');
   const result = callsRepo.submitDisposition(req.user, req.params.id, {
     disposition: text(b.disposition, 'Disposition', { required: true, max: 40 }),
     notes: text(b.notes, 'Notes', { max: 2000 }),
     followUpAt: isoDate(b.followUpAt, 'Follow-up time'),
     followUpPurpose: text(b.followUpPurpose, 'Follow-up purpose', { max: 200 }),
     leadName: text(b.leadName, 'Customer name', { max: 80 }),
+    copilotAction: b.copilotAction === undefined ? undefined : oneOf(b.copilotAction, 'Suggestion action', ['applied', 'dismissed', 'ignored']),
   });
   live.afterDisposition(req.user.id, result.remaining);
   res.json(result);
@@ -119,6 +121,43 @@ router.post('/calls/:id/insights', requireRole('super_admin', 'branch_admin'), h
   resetAnalysis(call.id, { retranscribe });
   audit(req, 'call.reanalysed', { entity: 'call', entityId: call.id, branchId: call.branchId, detail: { retranscribe } });
   res.status(202).json(insightsRow(call.id));
+}));
+
+/**
+ * Phase 6 wrap-up copilot: the AI's suggestion for the disposition form. Only the employee who took the call
+ * (and administrators) see it, because it quotes the call. It is advice only: nothing here changes the CRM.
+ */
+router.get('/calls/:id/copilot', handle((req, res) => {
+  const call = callsRepo.getCall(req.scope, req.params.id);
+  if (call.employeeId !== req.user.id && !isAdmin(req.scope)) throw httpError(403, 'Only the person who took this call can see its suggestions');
+  res.json(copilotFor(call.id));
+}));
+
+/** Phase 6: a supervisor confirms or changes the AI's QA checks. The score is recomputed by the rubric, never typed in. */
+router.put('/calls/:id/qa', requireRole('super_admin', 'branch_admin'), handle((req, res) => {
+  const call = callsRepo.getCall(req.scope, req.params.id); // 404 outside the admin's branch
+  const b = req.body || {};
+  onlyKeys(b, ['checks', 'reason'], 'QA review');
+  if (b.checks !== undefined && (typeof b.checks !== 'object' || b.checks === null || Array.isArray(b.checks))) throw httpError(400, 'checks must be an object');
+  const result = reviewQa(req.user, call.id, { checks: b.checks || {}, reason: text(b.reason, 'Reason', { max: 500 }) || '' });
+  audit(req, result.kind === 'overridden' ? 'qa.score_overridden' : 'qa.score_confirmed', {
+    entity: 'call', entityId: call.id, branchId: call.branchId, detail: { oldScore: result.oldScore, newScore: result.score, changed: result.changedChecks },
+  });
+  res.json({ ...result, insights: insightsRow(call.id, { withTranscript: true }) });
+}));
+
+router.get('/calls/:id/qa/history', requireRole('super_admin', 'branch_admin'), handle((req, res) => {
+  const call = callsRepo.getCall(req.scope, req.params.id);
+  res.json({ history: qaHistory(call.id) });
+}));
+
+/** Quality report for people or ARIA, in the viewer's own scope. Scores only: no transcripts or evidence quotes. */
+router.get('/qa/report', handle((req, res) => {
+  const q = req.query;
+  const to = isoDate(q.to, 'to') || new Date().toISOString();
+  const from = isoDate(q.from, 'from') || new Date(Date.parse(to) - 30 * 86400000).toISOString();
+  const agent = oneOf(q.agent, 'agent', ['human', 'aria'], { fallback: 'human' });
+  res.json(qaReport(req.scope, { from, to, agent }));
 }));
 
 /** Rules 6–7: only Super Admin and Branch Admin (own branch) can play recordings. Every attempt is audited. */

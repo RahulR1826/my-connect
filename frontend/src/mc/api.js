@@ -82,6 +82,14 @@ export const calls = {
   recordingUrl: id => `/api/calls/${id}/recording`,
   insights: id => data(api.get(`/calls/${id}/insights`)),
   reanalyse: (id, body = {}) => data(api.post(`/calls/${id}/insights`, body)),
+  /** Phase 6: the AI's wrap-up suggestion (advice only) and supervisor QA review. */
+  copilot: id => data(api.get(`/calls/${id}/copilot`)),
+  reviewQa: (id, body) => data(api.put(`/calls/${id}/qa`, body)),
+  qaHistory: id => data(api.get(`/calls/${id}/qa/history`)),
+};
+
+export const quality = {
+  report: params => data(api.get('/qa/report', { params })),
 };
 
 
