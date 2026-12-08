@@ -5,6 +5,7 @@ import { getTwilioStatus } from './twilioService.js';
 import { getSessionMetadata, getSession, updateSessionMetadata } from './memoryService.js';
 import { logger } from '../utils/logger.js';
 import {getCampaignProfile,productContext} from './campaignProfileService.js';
+import { getKillSwitch, getPolicy, withinCallingHours, leadBlock, due } from '../aria/campaignCrm.js';
 
 let processing = false, timer;
 const timezoneMap = { 'IST (UTC+5:30)': 'Asia/Kolkata', 'EST (UTC-5)': 'America/New_York', 'PST (UTC-8)': 'America/Los_Angeles', 'GMT (UTC+0)': 'Europe/London' };
@@ -13,21 +14,27 @@ export async function processCampaigns() {
   if (processing) return;
   processing = true;
   try {
+    if ((await getKillSwitch()).on) return; // global stop for all ARIA campaign dialing
     for (const campaign of await getCampaigns()) {
       if (campaign.status !== 'active') continue;
       const contacts = await getContacts(campaign.id);
       if (contacts.some(c => ['dialing','queued','ringing','in-progress'].includes(c.status))) continue;
-      const next = contacts.find(c => c.status === 'pending');
-      if (!next) { await updateCampaign(campaign.id, { status: 'completed' }); continue; }
+      const pending = contacts.filter(c => c.status === 'pending');
+      if (!pending.length) { await updateCampaign(campaign.id, { status: 'completed' }); continue; }
+      const next = pending.find(c => due(c));
+      if (!next) continue; // only retries waiting for their gap
       if (!ariaPhoneReady()) { await updateCampaign(campaign.id, { status: 'paused' }); continue; }
+      if (!withinCallingHours(await getPolicy(campaign.id), campaign.timezone)) continue;
       const today = localDate(Date.now(), campaign.timezone);
       if ((campaign.startDate || campaign.start_date || '').slice(0,10) > today) continue;
       const dailyLimit = campaign.dailyLimit ?? campaign.daily_limit ?? 500;
       if (contacts.filter(c => c.lastAttemptAt && localDate(c.lastAttemptAt, campaign.timezone) === today).length >= dailyLimit) continue;
       if (await isDoNotCall(next.phone)) { await updateContact(next.id, { status: 'skipped', error: 'Do Not Call' }); continue; }
+      const blocked = leadBlock(next);
+      if (blocked) { await updateContact(next.id, { status: 'skipped', error: blocked }); continue; }
       // Recheck after awaits: a pause/stop must not launch another call.
-      if ((await getCampaign(campaign.id))?.status !== 'active') continue;
-      await updateContact(next.id, { status: 'dialing', attempts: next.attempts + 1, lastAttemptAt: new Date().toISOString(), error: null });
+      if ((await getCampaign(campaign.id))?.status !== 'active' || (await getKillSwitch()).on) continue;
+      await updateContact(next.id, { status: 'dialing', attempts: (next.attempts || 0) + 1, nextAttemptAt: null, lastAttemptAt: new Date().toISOString(), error: null });
       try {
         await placePhoneCall({ phone: next.phone, customerInfo: { ...next, ...productContext(await getCampaignProfile(campaign.id)), campaignName: campaign.name, campaignObjective: campaign.objective }, campaignId: campaign.id, contactId: next.id });
         if ((await getCampaign(campaign.id))?.status === 'stopped') {

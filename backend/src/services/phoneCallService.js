@@ -7,6 +7,7 @@ import { saveCallLog, updateCallLog } from '../config/database.js';
 import { generateCallSummary } from './conversationService.js';
 import { updateContact, isDoNotCall } from './contactService.js';
 import { recordAriaCallSafely } from '../aria/crmBridge.js';
+import { scheduleRetry } from '../aria/campaignCrm.js';
 import { ariaTransport, exotelAriaStatus, placeExotelAriaCall } from '../aria/exotelTransport.js';
 import { assertLiveCallAllowed } from './demoGuard.js';
 
@@ -84,7 +85,11 @@ export async function finalizePhoneCall(sessionId, { status = 'completed', durat
       ? await generateCallSummary(sessionId, history, getSessionContext(sessionId))
       : { summary: meta.error || `Call ended: ${status}. No customer speech recorded.`, outcome: status, customerInterest: 'None', nextAction: status === 'completed' ? 'Review call' : 'Review number and retry manually' };
     await updateCallLog(meta.callLogId, { status, duration: dur, summary: JSON.stringify(summary), transcript: JSON.stringify(history), endTime: new Date().toISOString(), intent: meta.intent, sentiment: meta.sentiment, conversationStage: meta.conversationStage, callbackRequested: Boolean(meta.callbackRequested) });
-    if (meta.contactId) await updateContact(meta.contactId, { status, duration: dur, intent: meta.intent, sentiment: meta.sentiment, error: meta.error || null, endTime: new Date().toISOString() });
+    if (meta.contactId) {
+      await updateContact(meta.contactId, { status, duration: dur, intent: meta.intent, sentiment: meta.sentiment, error: meta.error || null, endTime: new Date().toISOString() });
+      // Busy / no-answer go back in the queue while the campaign's attempt limit allows.
+      if (!meta.error) await scheduleRetry(meta.contactId, getSessionContext(sessionId).campaignId, status).catch(() => null);
+    }
     await completeCallback(meta.callbackId,{status:'completed',phoneStatus:status,duration:dur});
     // One CRM: the same call ledger, lead, timeline and follow-ups as human calls (exactly once per session).
     const ctx = getSessionContext(sessionId);

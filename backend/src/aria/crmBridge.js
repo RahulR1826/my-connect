@@ -15,6 +15,7 @@ import { normalizeNumber } from '../services/twilioService.js';
 import { logger } from '../utils/logger.js';
 
 const CLOSED = ['converted', 'lost', 'dnd'];
+const HANDOVER_MIN = 60;
 
 /** Legacy ARIA phone status → calls.status. */
 const STATUS = { completed: 'completed', busy: 'busy', 'no-answer': 'missed', failed: 'failed', canceled: 'canceled', interrupted: 'failed' };
@@ -127,6 +128,14 @@ export function recordAriaCall(input) {
         db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id,
           input.callbackDueAt, `Callback the customer confirmed with ARIA${input.callbackReason ? `: ${String(input.callbackReason).slice(0, 120)}` : ''}`, now);
+      } else if (disposition === 'interested' && !db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id)) {
+        // Handover: Exotel's Connect API cannot transfer a live call, so an interested customer goes to a person
+        // as a follow-up due within the hour, with ARIA's summary, for the lead's owner (or the branch queue).
+        const owner = lead.assigned_to ? db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to) : null;
+        const dueAt = new Date(Date.now() + HANDOVER_MIN * 60000).toISOString();
+        db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id, dueAt,
+          `ARIA handover: interested.${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}${summary.nextAction ? ` Next: ${String(summary.nextAction).slice(0, 120)}` : ''}`.slice(0, 500), now);
       }
       recomputeNextFollowUp(db, lead.id);
     }
