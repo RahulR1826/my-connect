@@ -1,6 +1,8 @@
 // The signed-in user's softphone: one Socket.IO connection per tab.
 // Rings for incoming calls, places click-to-call calls, carries the audio,
 // records every answered call (Rule 5) and queues the mandatory dispositions (Rule 8).
+// With a live carrier (Exotel) there is no browser audio: the provider rings the employee's own
+// mobile, carries the voice and records the call. The dock then only shows state ("viaPhone").
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from '../../context/AuthContext';
@@ -24,6 +26,9 @@ export function SoftphoneProvider({ children }) {
   const [muted, setMuted] = useState(false);
   const [micSilent, setMicSilent] = useState(false);
   const [remoteStream, setRemoteStream] = useState(null);
+  const [viaPhone, setViaPhone] = useState(false); // the current call runs on the employee's mobile
+  const [provider, setProvider] = useState(null); // { name, label, live, capabilities }
+  const [agentPhoneSet, setAgentPhoneSet] = useState(true);
 
   const socketRef = useRef(null);
   const socketIdRef = useRef(null);
@@ -35,6 +40,8 @@ export function SoftphoneProvider({ children }) {
   userRef.current = user;
   const incomingRef = useRef(null);
   incomingRef.current = incoming;
+  const viaPhoneRef = useRef(false);
+  viaPhoneRef.current = viaPhone;
 
   const stopRing = () => { stopRingRef.current?.(); stopRingRef.current = null; };
 
@@ -89,38 +96,48 @@ export function SoftphoneProvider({ children }) {
     socket.on('hello', ({ socketId: sid, live, iceServers }) => {
       setIceServers(iceServers);
       socketIdRef.current = sid; setSocketId(sid);
-      if (live?.phase === 'ringing' && (live.call.direction === 'inbound' || live.call.transferredFromCallId)) {
+      if (live?.viaPhone) {
+        setViaPhone(true); setCurrent(live.call);
+        if (live.phase === 'connected') setPhase('connected');
+        else if (live.call.direction === 'inbound') { setIncoming({ call: live.call, viaPhone: true }); setPhase('incoming'); }
+        else setPhase('dialing');
+      } else if (live?.phase === 'ringing' && (live.call.direction === 'inbound' || live.call.transferredFromCallId)) {
         setIncoming({ call: live.call }); setPhase('incoming');
       } else if (live?.phase === 'connected') { setCurrent(live.call); setPhase('elsewhere'); }
     });
 
-    socket.on('call:incoming', ({ call, transferredBy }) => {
-      setIncoming({ call, transferredBy }); setCurrent(call); setPhase('incoming');
-      stopRing(); stopRingRef.current = ringTone();
+    socket.on('call:incoming', ({ call, transferredBy, viaPhone: onPhone }) => {
+      setIncoming({ call, transferredBy, viaPhone: !!onPhone }); setCurrent(call); setPhase('incoming');
+      setViaPhone(!!onPhone);
+      stopRing(); if (!onPhone) stopRingRef.current = ringTone();
       if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
         try { new Notification('Incoming call', { body: call.leadName || call.customerPhone }); } catch { /* ignore */ }
       }
     });
     socket.on('call:canceled', ({ callId, reason }) => {
       if (incomingRef.current?.call.id !== callId) return;
-      stopRing(); setIncoming(null); setPhase('idle'); setCurrent(null);
+      stopRing(); setIncoming(null); setPhase('idle'); setCurrent(null); setViaPhone(false);
       if (reason === 'caller_hung_up') toast('The caller hung up');
       else if (reason === 'timeout') toast('Missed: the call moved to the next person');
     });
-    socket.on('call:connected', ({ call, socketId: audioSocket }) => {
+    // The provider rang the employee's mobile for an outbound call.
+    socket.on('call:provider', ({ call }) => { setViaPhone(true); setCurrent(call); setPhase('dialing'); });
+    socket.on('call:connected', ({ call, socketId: audioSocket, provider: via }) => {
       stopRing(); setIncoming(null); setCurrent(call);
-      if (audioSocket === socketIdRef.current) { setPhase('connected'); startAudio(call); }
+      if (via && via !== 'simulator') { setViaPhone(true); setPhase('connected'); }
+      else if (audioSocket === socketIdRef.current) { setPhase('connected'); startAudio(call); }
       else setPhase('elsewhere');
     });
     socket.on('call:ended', ({ call, reason }) => {
       stopRing(); setIncoming(null);
       teardown(call);
-      setPhase('idle'); setCurrent(null);
+      setPhase('idle'); setCurrent(null); setViaPhone(false);
       addPending(call);
       if (reason === 'transferred') toast('Call transferred');
       else if (reason === 'customer_hangup') toast('The customer hung up');
       else if (reason === 'no_answer') toast('No answer');
       else if (reason === 'rejected') toast('The customer declined the call');
+      else if (reason === 'agent_unanswered') toast('Your mobile was not answered, so the customer was not called', 'error');
     });
     socket.on('rtc:signal', ({ callId, data }) => { if (linkRef.current) linkRef.current.signal(data).catch(() => {}); void callId; });
     socket.on('presence:update', p => {
@@ -134,7 +151,11 @@ export function SoftphoneProvider({ children }) {
       listeners.current.get('followup:created')?.forEach(fn => fn(f));
     });
 
-    callsApi.softphone().then(d => setPending(d.pending)).catch(() => {});
+    callsApi.softphone().then(d => {
+      setPending(d.pending);
+      if (d.provider) setProvider(d.provider);
+      if (d.agentPhoneSet !== undefined) setAgentPhoneSet(d.agentPhoneSet);
+    }).catch(() => {});
     callsApi.dispositions().then(d => setDispositions(d.dispositions)).catch(() => {});
 
     return () => { socket.close(); socketRef.current = null; stopRing(); linkRef.current?.close(); recRef.current?.recorder.stop(); };
@@ -143,17 +164,18 @@ export function SoftphoneProvider({ children }) {
 
   // Warn before closing the tab mid-call: the call would end.
   useEffect(() => {
-    if (phase !== 'connected') return undefined;
+    if (phase !== 'connected' || viaPhone) return undefined;
     const h = e => { e.preventDefault(); e.returnValue = ''; };
     window.addEventListener('beforeunload', h);
     return () => window.removeEventListener('beforeunload', h);
-  }, [phase]);
+  }, [phase, viaPhone]);
 
   // ── Actions ──
   const dial = useCallback(async ({ leadId, phone }) => {
     if (pending.length) { toast('File the disposition for your last call first', 'error'); return; }
     try {
       const { call } = await callsApi.dial({ leadId, phone, socketId: socketIdRef.current });
+      setViaPhone(!!call.provider && call.provider !== 'simulator');
       setCurrent(call); setPhase('dialing');
     } catch (e) { toast(errorMessage(e), 'error'); }
   }, [pending.length, toast]);
@@ -171,7 +193,13 @@ export function SoftphoneProvider({ children }) {
     await emit('call:reject', { callId: incoming.call.id });
     setIncoming(null); setPhase('idle'); setCurrent(null);
   }, [incoming]);
-  const hangup = useCallback(() => { if (current) emit('call:hangup', { callId: current.id }); }, [current]);
+  const hangup = useCallback(async () => {
+    if (!current) return;
+    if (!viaPhoneRef.current) { emit('call:hangup', { callId: current.id }); return; }
+    // Carrier call: ask the provider to drop both legs; the status callback then ends it here.
+    try { await callsApi.hangup(current.id); toast('Hanging up…'); }
+    catch (e) { toast(errorMessage(e), 'error'); }
+  }, [current, toast]);
   const transfer = useCallback(async extension => {
     if (!current) return false;
     try { const r = await callsApi.transfer(current.id, extension); toast(`Transferred to ${r.target.name}, ext ${r.target.extension}`); return true; }
@@ -194,9 +222,10 @@ export function SoftphoneProvider({ children }) {
 
   const value = useMemo(() => ({
     connected, socketId, phase, current, incoming, pending, dispositions, muted, micSilent, remoteStream,
+    viaPhone, provider, agentPhoneSet, live: !!provider?.live,
     busy: phase !== 'idle' || pending.length > 0,
     dial, accept, reject, hangup, transfer, toggleMute, submitDisposition, subscribe,
-  }), [connected, socketId, phase, current, incoming, pending, dispositions, muted, micSilent, remoteStream, dial, accept, reject, hangup, transfer, toggleMute, submitDisposition, subscribe]);
+  }), [connected, socketId, phase, current, incoming, pending, dispositions, muted, micSilent, remoteStream, viaPhone, provider, agentPhoneSet, dial, accept, reject, hangup, transfer, toggleMute, submitDisposition, subscribe]);
 
   return <SoftphoneContext.Provider value={value}>{children}</SoftphoneContext.Provider>;
 }

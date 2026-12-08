@@ -70,6 +70,15 @@ Copy `backend/.env.example` to `backend/.env`. Everything works without keys exc
 - `DATABASE_PATH` and `RECORDINGS_DIR` default to `backend/data/`.
 - `NGROK_ENABLED=true` (or `PUBLIC_URL`) is only needed for the Twilio-based AI campaigns.
 
+### Live calls (Exotel)
+
+The calling hub runs in **Simulator** mode by default: real voice between two browsers, no phone network.
+To place real phone calls, a Super Admin switches **Central telephony** to **Exotel (live)**; Exotel then
+rings the employee's own mobile and connects the customer. This is built and tested against a fake
+Exotel server but has not yet been run against a real Exotel account. See
+[docs/telephony/EXOTEL_SETUP.md](docs/telephony/EXOTEL_SETUP.md) and
+[docs/IMPLEMENTATION_AUDIT.md](docs/IMPLEMENTATION_AUDIT.md) for exactly what works.
+
 Never commit `.env`, `serviceAccountKey.json` or anything under `backend/data/`.
 
 ## Deploy

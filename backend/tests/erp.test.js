@@ -13,6 +13,9 @@ process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
 process.env.TWILIO_ACCOUNT_SID = ''; process.env.TWILIO_AUTH_TOKEN = ''; process.env.TWILIO_PHONE_NUMBER = '';
 process.env.DEMO_MODE = 'true';
+// These suites reconfigure telephony as the demo Super Admin; the public-demo lock has its own test.
+process.env.DEMO_ALLOW_TELEPHONY_CHANGES = 'true';
+process.env.TELEPHONY_ENCRYPTION_KEY = 'test-key-0123456789abcdef';
 
 const { bootstrap } = await import('../src/app.js');
 const { getDb } = await import('../src/db/index.js');
@@ -111,15 +114,22 @@ test('Rule 1: only the Super Admin can read or change the telephony account', as
   assert.equal(r.data.config.autoRecord, true);
 });
 
-test('Rule 1: provider credentials are masked when read back', async () => {
-  const put = await as('super').put('/telephony-config', { provider: 'plivo', credentials: { authId: 'MAABCDEF123456', authToken: 'secret-token-9876' } });
+test('Rule 1: provider secrets are encrypted at rest, masked when read back, and unbuilt providers are refused', async () => {
+  // Plivo and Twilio are roadmap entries only: selecting one must not pretend calls will work.
+  const plivo = await as('super').put('/telephony-config', { provider: 'plivo' });
+  assert.equal(plivo.status, 400);
+  assert.equal(plivo.data.code, 'PROVIDER_NOT_IMPLEMENTED');
+
+  const put = await as('super').put('/telephony-config', { provider: 'exotel', credentials: { accountSid: 'acme1', apiKey: 'key-abcdef123456', apiToken: 'secret-token-9876', subdomain: 'api.in.exotel.com' } });
   assert.equal(put.status, 200, JSON.stringify(put.data));
-  assert.equal(put.data.config.credentials.authToken, '••••9876');
+  assert.equal(put.data.config.credentials.apiToken, '••••9876');
+  assert.ok(!JSON.stringify(put.data).includes('secret-token-9876'), 'the token never goes back to the browser');
   const stored = JSON.parse(q("SELECT credentials_json FROM telephony_config").get().credentials_json);
-  assert.equal(stored.authToken, 'secret-token-9876');
+  assert.match(stored.apiToken, /^enc:v1:/, 'stored encrypted');
+  assert.ok(!stored.apiToken.includes('secret-token-9876'));
   // Sending the masked value back keeps the stored secret.
-  await as('super').put('/telephony-config', { credentials: { authToken: '••••9876' } });
-  assert.equal(JSON.parse(q("SELECT credentials_json FROM telephony_config").get().credentials_json).authToken, 'secret-token-9876');
+  await as('super').put('/telephony-config', { credentials: { apiToken: '••••9876' } });
+  assert.equal(JSON.parse(q("SELECT credentials_json FROM telephony_config").get().credentials_json).apiToken, stored.apiToken);
   await as('super').put('/telephony-config', { provider: 'simulator' });
 });
 

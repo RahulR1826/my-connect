@@ -42,6 +42,7 @@ export const telephony = {
   numbers: () => data(api.get('/telephony-config/numbers')),
   config: () => data(api.get('/telephony-config')),
   update: body => data(api.put('/telephony-config', body)),
+  test: () => data(api.post('/telephony-config/test')),
 };
 
 export const crm = {

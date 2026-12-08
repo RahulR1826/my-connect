@@ -3,7 +3,7 @@
 //   "/customer"  the Customer phone simulator page (no sign-in; it plays the public caller).
 import { Server } from 'socket.io';
 import { tokenFromCookieHeader, userFromToken } from '../auth/index.js';
-import { config } from '../config/env.js';
+import { allowedOrigin } from '../middleware/security.js';
 import { logger } from '../utils/logger.js';
 import * as hub from './hub.js';
 import * as calls from './callService.js';
@@ -12,17 +12,8 @@ import { hasTurn, iceServers } from './ice.js';
 const OFFLINE_GRACE_MS = Number(process.env.PRESENCE_GRACE_MS) || 15000;
 const offlineTimers = new Map();
 
-/** Reject cross-site WebSocket handshakes (the cookie would otherwise authenticate them). */
-function originAllowed(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  try {
-    const u = new URL(origin);
-    if (u.host === req.headers.host) return true;
-    if (['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return true;
-    return [config.frontendUrl, process.env.PUBLIC_APP_URL].filter(Boolean).some(o => { try { return new URL(o).origin === u.origin; } catch { return false; } });
-  } catch { return false; }
-}
+/** Reject cross-site WebSocket handshakes (the cookie would otherwise authenticate them). Same rule as HTTP. */
+const originAllowed = req => allowedOrigin(req.headers.origin, req.headers.host);
 
 const ack = (cb, payload) => { if (typeof cb === 'function') cb(payload); };
 const guard = (cb, fn) => {

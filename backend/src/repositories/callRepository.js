@@ -177,6 +177,20 @@ export function submitDisposition(user, id, input) {
 const RECORDING_TYPES = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a', 'audio/mpeg': 'mp3', 'audio/wav': 'wav' };
 export const MAX_RECORDING_BYTES = 40 * 1024 * 1024;
 
+/** Check the file's first bytes, not just the browser-supplied MIME type. */
+export function audioSignatureMatches(mime, buf) {
+  if (!buf || buf.length < 12) return false;
+  const ascii = (from, to) => buf.subarray(from, to).toString('latin1');
+  switch (mime) {
+    case 'audio/webm': return buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3;
+    case 'audio/ogg': return ascii(0, 4) === 'OggS';
+    case 'audio/mp4': return ascii(4, 8) === 'ftyp';
+    case 'audio/wav': return ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE';
+    case 'audio/mpeg': return ascii(0, 3) === 'ID3' || (buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0);
+    default: return false;
+  }
+}
+
 export function recordingsDir() {
   return process.env.RECORDINGS_DIR || path.join(path.dirname(dbPath()), 'recordings');
 }
@@ -192,6 +206,7 @@ export function saveRecording(user, callId, file) {
   const mime = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
   const ext = RECORDING_TYPES[mime];
   if (!ext) throw httpError(400, 'Recordings must be WebM, Ogg, MP4, MP3 or WAV audio');
+  if (!audioSignatureMatches(mime, file.buffer)) throw httpError(400, 'The file content is not the audio type it claims to be', 'BAD_AUDIO');
 
   const dir = recordingsDir();
   mkdirSync(dir, { recursive: true });

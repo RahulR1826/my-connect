@@ -50,6 +50,7 @@ export async function startTunnel(port) {
     const listener = await ngrok.forward({ addr: port, authtoken });
     const url = listener.url();
     setPublicUrl(url);
+    process.env.RUNTIME_PUBLIC_URL = url; // Exotel webhook URLs use it too
     logger.info(`Public tunnel ready: ${url} -> http://localhost:${port}`);
     return url;
   } catch (err) {

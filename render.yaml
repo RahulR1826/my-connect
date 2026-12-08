@@ -27,3 +27,31 @@ services:
         sync: false
       - key: TWILIO_PHONE_NUMBER
         sync: false
+      # A TURN relay lets browser calls connect across different networks (office Wi-Fi to mobile data).
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false
+      # Public https address of this service; webhook URLs given to Exotel are built from it.
+      # Render also provides RENDER_EXTERNAL_URL, which is used when PUBLIC_URL is empty.
+      - key: PUBLIC_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        sync: false
+      # Live telephony (Exotel). Leave empty to run the simulator only.
+      - key: TELEPHONY_ENCRYPTION_KEY
+        generateValue: true
+      - key: EXOTEL_ACCOUNT_SID
+        sync: false
+      - key: EXOTEL_API_KEY
+        sync: false
+      - key: EXOTEL_API_TOKEN
+        sync: false
+      - key: EXOTEL_SUBDOMAIN
+        value: api.exotel.com
+      - key: EXOTEL_WEBHOOK_TOKEN
+        generateValue: true
+      - key: LIVE_CALL_ALLOWLIST
+        sync: false

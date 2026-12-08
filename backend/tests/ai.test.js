@@ -13,6 +13,9 @@ process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
 process.env.TWILIO_ACCOUNT_SID = ''; process.env.TWILIO_AUTH_TOKEN = ''; process.env.TWILIO_PHONE_NUMBER = '';
 process.env.DEMO_MODE = 'true';
+// These suites reconfigure telephony as the demo Super Admin; the public-demo lock has its own test.
+process.env.DEMO_ALLOW_TELEPHONY_CHANGES = 'true';
+process.env.TELEPHONY_ENCRYPTION_KEY = 'test-key-0123456789abcdef';
 
 const { bootstrap } = await import('../src/app.js');
 const { getDb } = await import('../src/db/index.js');
@@ -54,7 +57,7 @@ const stub = (over = {}) => ai._setProviders({
 
 async function uploadFor(callId) {
   const form = new FormData();
-  form.append('audio', new Blob([Buffer.alloc(2048, 1)], { type: 'audio/webm' }), 'call.webm');
+  form.append('audio', new Blob([Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(2044, 1)])], { type: 'audio/webm' }), 'call.webm');
   return req('priya', `/calls/${callId}/recording`, { method: 'POST', form });
 }
 function answeredCallOf(userId) {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRightLeft, Mic, MicOff, Phone, PhoneIncoming, PhoneOff, PhoneOutgoing, X } from 'lucide-react';
+import { ArrowRightLeft, Mic, MicOff, Phone, PhoneIncoming, PhoneOff, PhoneOutgoing, Smartphone, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { org } from '../api';
 import { duration, phone } from '../format';
@@ -54,7 +54,7 @@ function Idle() {
         <span className={`mc-dot ${sp.connected ? 'is-on' : ''}`} />
         <Phone size={15} />
         <span>Ext {user.extension}</span>
-        <span className="mc-muted">{sp.connected ? 'Softphone ready' : 'Connecting…'}</span>
+        <span className="mc-muted">{!sp.connected ? 'Connecting…' : sp.live ? (sp.agentPhoneSet ? 'Live calls on your mobile' : 'Add your mobile to call') : 'Simulator ready'}</span>
       </button>
     );
   }
@@ -62,7 +62,10 @@ function Idle() {
     <form className="mc-dock-card" onSubmit={e => { e.preventDefault(); if (number.trim()) { sp.dial({ phone: number.trim() }); setNumber(''); setOpen(false); } }}>
       <div className="mc-dock-head"><Phone size={16} /><span>Dial a number</span><button type="button" className="mc-x" aria-label="Close dial pad" onClick={() => setOpen(false)}><X size={16} /></button></div>
       <input className="mc-input" autoFocus inputMode="tel" placeholder="+91 98765 43210" value={number} onChange={e => setNumber(e.target.value)} aria-label="Phone number" />
-      <p className="mc-dock-sub">Calls go out from the central outgoing number. To call a lead, use the call button on the lead.</p>
+      <p className="mc-dock-sub">{sp.live
+        ? 'Live call: your mobile rings first. Answer it and the customer is dialled from the central outgoing number.'
+        : 'Simulator: the call runs between browsers, not over the phone network.'} To call a lead, use the call button on the lead.</p>
+      {sp.live && !sp.agentPhoneSet && <p className="mc-dock-warn">Your mobile number is not set. <Link to="/account">Add it on your account page</Link>.</p>}
       <Button type="submit" variant="primary" block disabled={!sp.connected || !number.trim()}><PhoneOutgoing size={15} />Call</Button>
     </form>
   );
@@ -79,10 +82,14 @@ function Incoming({ incoming }) {
       <div className="mc-dock-who">{who(c)}</div>
       <div className="mc-dock-num">{phone(c.customerPhone)}{c.leadCompany ? `, ${c.leadCompany}` : ''}</div>
       <p className="mc-dock-sub">{route}. Via central number {phone(c.centralNumber)}.</p>
-      <div className="mc-dock-actions">
-        <Button variant="primary" onClick={sp.accept} autoFocus><Phone size={15} />Answer</Button>
-        <Button variant="danger" onClick={sp.reject}><PhoneOff size={15} />Decline</Button>
-      </div>
+      {incoming.viaPhone ? (
+        <p className="mc-dock-sub"><Smartphone size={14} style={{ verticalAlign: -2 }} /> Your mobile is ringing. Answer the call on your phone.</p>
+      ) : (
+        <div className="mc-dock-actions">
+          <Button variant="primary" onClick={sp.accept} autoFocus><Phone size={15} />Answer</Button>
+          <Button variant="danger" onClick={sp.reject}><PhoneOff size={15} />Decline</Button>
+        </div>
+      )}
     </div>
   );
 }
@@ -92,9 +99,10 @@ function Dialing({ call }) {
   const ringFor = useTicker(call.startedAt);
   return (
     <div className="mc-dock-card">
-      <div className="mc-dock-head"><PhoneOutgoing size={16} /><span>Calling… {Math.floor(ringFor)}s</span></div>
+      <div className="mc-dock-head"><PhoneOutgoing size={16} /><span>{sp.viaPhone ? 'Live call' : 'Calling…'} {Math.floor(ringFor)}s</span></div>
       <div className="mc-dock-who">{who(call)}</div>
       <div className="mc-dock-num">{phone(call.customerPhone)}</div>
+      {sp.viaPhone && <p className="mc-dock-sub"><Smartphone size={14} style={{ verticalAlign: -2 }} /> {call.status === 'initiated' ? 'Asking Exotel to place the call…' : 'Your mobile is ringing. Answer it and Exotel then calls the customer.'}</p>}
       <p className="mc-dock-sub">Caller ID shown to the customer: {phone(call.centralNumber)} (central outgoing).</p>
       <div className="mc-dock-actions"><Button variant="danger" block onClick={sp.hangup}><PhoneOff size={15} />Cancel call</Button></div>
     </div>
@@ -109,15 +117,16 @@ function OnCall({ call }) {
     <div className="mc-dock-card is-live">
       <div className="mc-dock-head">
         <Phone size={16} /><span>{call.direction === 'inbound' ? 'Incoming' : 'Outgoing'} call, {duration(talk)}</span>
-        <span className="mc-rec" title="Every answered call is recorded automatically"><i />Recording</span>
+        <span className="mc-rec" title={sp.viaPhone ? 'Exotel records the call. The recording is fetched after it ends.' : 'Every answered call is recorded automatically'}><i />Recording</span>
       </div>
       <div className="mc-dock-who">{call.leadId ? <Link to={`/leads/${call.leadId}`}>{who(call)}</Link> : who(call)}</div>
       <div className="mc-dock-num">{phone(call.customerPhone)}</div>
-      {sp.micSilent && <p className="mc-dock-warn">No microphone found. The customer can't hear you, but the call continues.</p>}
+      {sp.viaPhone && <p className="mc-dock-sub"><Smartphone size={14} style={{ verticalAlign: -2 }} /> Talk on your mobile. Mute and transfer are not available on live Exotel calls.</p>}
+      {!sp.viaPhone && sp.micSilent && <p className="mc-dock-warn">No microphone found. The customer can't hear you, but the call continues.</p>}
       {transferOpen ? <TransferForm onDone={() => setTransferOpen(false)} /> : (
         <div className="mc-dock-actions">
-          <Button onClick={sp.toggleMute} aria-pressed={sp.muted}>{sp.muted ? <MicOff size={15} /> : <Mic size={15} />}{sp.muted ? 'Unmute' : 'Mute'}</Button>
-          <Button onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} />Transfer</Button>
+          {!sp.viaPhone && <Button onClick={sp.toggleMute} aria-pressed={sp.muted}>{sp.muted ? <MicOff size={15} /> : <Mic size={15} />}{sp.muted ? 'Unmute' : 'Mute'}</Button>}
+          {!sp.viaPhone && <Button onClick={() => setTransferOpen(true)}><ArrowRightLeft size={15} />Transfer</Button>}
           <Button variant="danger" onClick={sp.hangup}><PhoneOff size={15} />Hang up</Button>
         </div>
       )}

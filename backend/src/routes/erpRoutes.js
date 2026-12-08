@@ -2,10 +2,12 @@
 // Mounted behind requireAuth; every handler is role-checked and branch-scoped.
 import { Router } from 'express';
 import { requireRole } from '../auth/index.js';
+import { assertNotDemoAccount, assertTelephonyEditable } from '../services/demoGuard.js';
 import * as org from '../repositories/orgRepository.js';
 import * as users from '../repositories/userRepository.js';
 import * as telephony from '../repositories/telephonyConfigRepository.js';
 import { getDb } from '../db/index.js';
+import { testConnection as exotelTestConnection } from '../telephony/exotel/service.js';
 import { scopeWhere } from '../auth/scope.js';
 import { audit } from '../services/auditService.js';
 import { handle, httpError } from '../utils/httpError.js';
@@ -127,6 +129,7 @@ router.patch('/users/:id', handle((req, res) => {
 }));
 
 router.post('/users/:id/reset-password', requireRole(...ADMINS), handle(async (req, res) => {
+  assertNotDemoAccount(getDb().prepare('SELECT email FROM users WHERE id = ?').get(req.params.id)?.email, "Resetting a demo account's password");
   const result = await users.resetPassword(req.scope, req.params.id);
   audit(req, 'user.password_reset', { entity: 'user', entityId: req.params.id });
   res.json(result);
@@ -138,10 +141,22 @@ router.get('/telephony-config/numbers', handle((req, res) => res.json({ numbers:
 
 // ...but only the Super Admin may read or change the provider account.
 router.get('/telephony-config', requireRole('super_admin'), handle((req, res) => {
-  res.json({ config: telephony.getTelephonyConfig(), providers: telephony.PROVIDERS, providerFields: telephony.PROVIDER_FIELDS });
+  res.json({
+    config: telephony.getTelephonyConfig(), providers: telephony.PROVIDERS, implementedProviders: telephony.IMPLEMENTED_PROVIDERS,
+    providerLabels: telephony.PROVIDER_LABEL, providerFields: telephony.PROVIDER_FIELDS, capabilities: telephony.CAPABILITIES,
+    exotelSubdomains: telephony.EXOTEL_SUBDOMAINS,
+  });
 }));
 
-router.put('/telephony-config', requireRole('super_admin'), handle((req, res) => {
+// Checks the Exotel account answers (read-only API call; never places a call).
+router.post('/telephony-config/test', requireRole('super_admin'), handle(async (req, res) => {
+  const result = await exotelTestConnection();
+  audit(req, 'telephony.connection_tested', { entity: 'telephony_config', entityId: 'central', branchId: null, detail: { provider: 'exotel', ok: result.ok } });
+  res.json(result);
+}));
+
+router.put('/telephony-config', requireRole('super_admin'), handle(async (req, res) => {
+  assertTelephonyEditable(req.user);
   const b = req.body || {};
   // Rule 2: the organisation has exactly two numbers; any attempt to add more is refused.
   if (['numbers', 'additionalNumbers', 'extraNumbers', 'branchNumbers'].some(k => k in b)) {

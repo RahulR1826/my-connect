@@ -1,16 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Lock, PhoneIncoming, PhoneOutgoing, ShieldCheck } from 'lucide-react';
+import { Copy, Lock, PhoneIncoming, PhoneOutgoing, PlugZap, ShieldCheck } from 'lucide-react';
 import { errorMessage, org, telephony } from '../api';
 import { PROVIDER_LABEL, dateTime, phone } from '../format';
 import { Button, ErrorNote, Ext, Field, Loading, PageHeader, Panel, RoleTag, Signal, useLoad, useToast } from '../ui';
 
 const PROVIDER_NOTE = {
-  simulator: 'Real two-way browser audio with no phone bill. Best for demos and training.',
-  twilio: 'Global cloud telephony. Trial accounts can only call verified numbers.',
-  exotel: 'Indian cloud telephony. Needs a KYC-verified business account.',
-  plivo: 'Cloud telephony with Indian numbers and call recording.',
+  simulator: 'Simulation. Two browsers talk to each other; no phone network, no bill. For demos and training.',
+  exotel: 'Live calls over the Indian phone network. Needs a KYC-verified Exotel account and two ExoPhones.',
+  twilio: 'Not implemented in this build.',
+  plivo: 'Not implemented in this build.',
 };
-const FIELD_LABEL = { accountSid: 'Account SID', authToken: 'Auth token', apiKey: 'API key', apiToken: 'API token', subdomain: 'Subdomain (e.g. api.exotel.com)', authId: 'Auth ID' };
+const FIELD_LABEL = { accountSid: 'Account SID', authToken: 'Auth token', apiKey: 'API key', apiToken: 'API token', subdomain: 'Region', authId: 'Auth ID' };
+const SUBDOMAIN_LABEL = { 'api.exotel.com': 'Singapore (api.exotel.com)', 'api.in.exotel.com': 'Mumbai (api.in.exotel.com)' };
+const CAPABILITY_TEXT = c => [
+  c.carrier ? 'Calls go over the real phone network' : 'No real phone calls: browser-to-browser audio',
+  c.agentEndpoint === 'phone' ? "Employees talk on their own mobile, which rings first" : 'Employees talk in the browser',
+  c.recording === 'provider' ? 'The provider records each call; MY CONNECT downloads it after the call' : 'The browser records each answered call',
+  c.transfer ? 'Live transfer to another extension' : 'No live transfer',
+];
 
 export default function Telephony() {
   const toast = useToast();
@@ -26,7 +33,7 @@ export default function Telephony() {
 
   if (error && !data) return <ErrorNote error={error} onRetry={reload} />;
   if (!data || !form) return <Loading />;
-  const { config, providerFields } = data;
+  const { config, providerFields, implementedProviders = Object.keys(providerFields), capabilities = {}, exotelSubdomains = [] } = data;
 
   const changeProvider = p => setForm(f => ({ ...f, provider: p, credentials: p === config.provider ? { ...config.credentials } : Object.fromEntries(providerFields[p].map(k => [k, ''])) }));
 
@@ -65,17 +72,33 @@ export default function Telephony() {
           <div className="mc-panel-body mc-stack">
             <ErrorNote error={saveError} />
             <div className="mc-provider" role="radiogroup" aria-label="Provider">
-              {Object.keys(providerFields).map(p => (
-                <label key={p} className={form.provider === p ? 'is-on' : ''} style={{ position: 'relative' }}>
-                  <input type="radio" name="provider" checked={form.provider === p} onChange={() => changeProvider(p)} />
-                  <strong>{PROVIDER_LABEL[p]}</strong><small>{PROVIDER_NOTE[p]}</small>
-                </label>
-              ))}
+              {Object.keys(providerFields).map(p => {
+                const ready = implementedProviders.includes(p);
+                return (
+                  <label key={p} className={form.provider === p ? 'is-on' : ''} style={{ position: 'relative', opacity: ready ? 1 : 0.55 }}>
+                    <input type="radio" name="provider" disabled={!ready} checked={form.provider === p} onChange={() => changeProvider(p)} />
+                    <strong>{PROVIDER_LABEL[p]}{!ready ? '' : capabilities[p]?.carrier ? ' (live)' : p === 'simulator' ? ' (simulation)' : ''}</strong><small>{PROVIDER_NOTE[p]}</small>
+                  </label>
+                );
+              })}
             </div>
+            {form.provider === 'exotel' && !config.encryptionAvailable && (
+              <p className="mc-dock-warn" style={{ margin: 0 }}>The server has no TELEPHONY_ENCRYPTION_KEY, so it cannot store secrets. Set it on the server, or set the EXOTEL_* environment variables instead.</p>
+            )}
+            {form.provider === 'exotel' && config.exotel?.source === 'environment' && (
+              <p className="mc-muted" style={{ margin: 0, fontSize: 13 }}>Exotel details currently come from the server's EXOTEL_* environment variables. Values typed here take priority.</p>
+            )}
             <div className="mc-grid-2">
               <Field label="Incoming number"><input className="mc-input" required value={form.incomingNumber} onChange={e => setForm({ ...form, incomingNumber: e.target.value })} /></Field>
               <Field label="Outgoing number"><input className="mc-input" required value={form.outgoingNumber} onChange={e => setForm({ ...form, outgoingNumber: e.target.value })} /></Field>
-              {providerFields[form.provider].map(k => (
+              {providerFields[form.provider].map(k => k === 'subdomain' ? (
+                <Field key={k} label={FIELD_LABEL[k]} hint="Where your Exotel account lives.">
+                  <select className="mc-select" value={form.credentials[k] || ''} onChange={e => setForm({ ...form, credentials: { ...form.credentials, [k]: e.target.value } })}>
+                    <option value="">Default (Singapore)</option>
+                    {exotelSubdomains.map(d => <option key={d} value={d}>{SUBDOMAIN_LABEL[d] || d}</option>)}
+                  </select>
+                </Field>
+              ) : (
                 <Field key={k} label={FIELD_LABEL[k] || k} hint={form.credentials[k]?.startsWith('••••') ? 'Saved. Type a new value to replace it.' : undefined}>
                   <input className="mc-input" autoComplete="off" type={/token|key/i.test(k) ? 'password' : 'text'} value={form.credentials[k] || ''} onChange={e => setForm({ ...form, credentials: { ...form.credentials, [k]: e.target.value } })} />
                 </Field>
@@ -86,6 +109,13 @@ export default function Telephony() {
           </div>
         </form>
 
+        <div className="mc-stack">
+        <Panel title={`${config.providerLabel || PROVIDER_LABEL[config.provider]} in use`}>
+          <ul className="mc-stack" style={{ margin: 0, paddingLeft: 18, gap: 6, fontSize: 13.5 }}>
+            {CAPABILITY_TEXT(config.capabilities || {}).map(t => <li key={t}>{t}</li>)}
+          </ul>
+        </Panel>
+        {config.exotel && <ExotelStatus config={config} />}
         <Panel title="Rules this setup enforces">
           <ul className="mc-stack" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 12, fontSize: 13.5 }}>
             <li className="mc-row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}><Lock size={16} color="var(--line)" style={{ flex: 'none', marginTop: 2 }} /><span>Only the Super Admin can see or change the provider account. Credentials are never shown in full again after saving.</span></li>
@@ -93,6 +123,7 @@ export default function Telephony() {
             <li className="mc-row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}><ShieldCheck size={16} color="var(--line)" style={{ flex: 'none', marginTop: 2 }} /><span>Every answered call is recorded automatically. This cannot be switched off. Only administrators can play recordings.</span></li>
           </ul>
         </Panel>
+        </div>
       </div>
 
       <div className="mc-section">
@@ -108,5 +139,49 @@ export default function Telephony() {
         </Panel>
       </div>
     </>
+  );
+}
+
+/** Exotel connection: test button, webhook URLs to paste into Exotel, last webhook and last error. */
+function ExotelStatus({ config }) {
+  const toast = useToast();
+  const [testing, setTesting] = useState(false);
+  const [result, setResult] = useState(null);
+  const ex = config.exotel;
+  const test = async () => {
+    setTesting(true); setResult(null);
+    try { setResult(await telephony.test()); } catch (e) { setResult({ ok: false, message: errorMessage(e) }); } finally { setTesting(false); }
+  };
+  const copy = async v => { try { await navigator.clipboard.writeText(v); toast('Copied'); } catch { toast('Copy failed. Select the text and copy it.', 'error'); } };
+  const urls = ex.webhookUrls;
+  const rows = urls ? [
+    ['Status callback (sent with every outbound call automatically)', urls.status],
+    ['Connect applet, dynamic "dial whom" URL (inbound flow)', urls.dialWhom],
+    ['Passthru applet after Connect (inbound flow)', urls.passthru],
+  ] : [];
+  return (
+    <Panel title="Exotel connection">
+      <div className="mc-stack" style={{ gap: 12, fontSize: 13.5 }}>
+        <p style={{ margin: 0 }}>{ex.configured ? `Account ${ex.accountSid} (${ex.source === 'environment' ? 'from server environment' : 'saved here'}), region ${ex.subdomain}.` : 'Account details are incomplete.'}</p>
+        <div className="mc-row">
+          <Button onClick={test} loading={testing} disabled={!ex.configured}><PlugZap size={15} />Test connection</Button>
+          {result && <span style={{ color: result.ok ? '#1f7a4d' : 'var(--danger, #b42318)' }}>{result.message}</span>}
+        </div>
+        <dl className="mc-dl">
+          <dt>Last webhook</dt><dd>{config.lastWebhookAt ? dateTime(config.lastWebhookAt) : 'None received yet'}</dd>
+          <dt>Last provider error</dt><dd>{config.lastProviderError ? `${config.lastProviderError} (${dateTime(config.lastProviderErrorAt)})` : 'None'}</dd>
+        </dl>
+        {urls ? rows.map(([label, v]) => (
+          <div key={label}>
+            <div className="mc-muted" style={{ fontSize: 12.5, marginBottom: 4 }}>{label}</div>
+            <div className="mc-row" style={{ flexWrap: 'nowrap' }}>
+              <input className="mc-input" readOnly value={v} onFocus={e => e.target.select()} style={{ fontSize: 12 }} aria-label={label} />
+              <Button onClick={() => copy(v)} aria-label={`Copy ${label}`}><Copy size={15} /></Button>
+            </div>
+          </div>
+        )) : <p className="mc-dock-warn" style={{ margin: 0 }}>Set PUBLIC_URL on the server (the public https address of this app) to get the webhook URLs Exotel needs.</p>}
+        <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>These URLs contain a secret token. Keep them private. Each employee also needs a mobile number on their account: Exotel rings it for every call.</p>
+      </div>
+    </Panel>
   );
 }

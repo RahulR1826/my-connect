@@ -12,6 +12,9 @@ process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
 process.env.TWILIO_ACCOUNT_SID = ''; process.env.TWILIO_AUTH_TOKEN = ''; process.env.TWILIO_PHONE_NUMBER = '';
 process.env.DEMO_MODE = 'true';
+// These suites reconfigure telephony as the demo Super Admin; the public-demo lock has its own test.
+process.env.DEMO_ALLOW_TELEPHONY_CHANGES = 'true';
+process.env.TELEPHONY_ENCRYPTION_KEY = 'test-key-0123456789abcdef';
 
 const { bootstrap } = await import('../src/app.js');
 const { getDb } = await import('../src/db/index.js');

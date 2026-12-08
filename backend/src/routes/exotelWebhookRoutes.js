@@ -1,0 +1,66 @@
+// Exotel → MY CONNECT webhooks. Exotel does not sign its requests (developer.exotel.com, "Authentication":
+// no signature scheme is documented; it recommends HTTPS and source-IP checks). So every URL carries a
+// long random token (?t=…) compared in constant time, and EXOTEL_ALLOWED_IPS can restrict the source IPs.
+// These routes need no session: Exotel cannot sign in. Bodies are small (global 200 kB limit).
+import { Router } from 'express';
+import { timingSafeEqual } from 'node:crypto';
+import { exotelWebhookToken } from '../repositories/telephonyConfigRepository.js';
+import * as exotel from '../telephony/exotel/service.js';
+import { logger } from '../utils/logger.js';
+
+const router = Router();
+
+function tokenOk(given) {
+  const expected = exotelWebhookToken();
+  if (!expected || typeof given !== 'string') return false;
+  const a = Buffer.from(given); const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function verify(req, res, next) {
+  const ips = String(process.env.EXOTEL_ALLOWED_IPS || '').split(',').map(s => s.trim()).filter(Boolean);
+  if (ips.length && !ips.includes(req.ip)) { logger.warn('Exotel webhook refused: source IP not allowed'); return res.status(403).type('text/plain').send('Forbidden'); }
+  if (!tokenOk(req.query.t)) { logger.warn(`Exotel webhook refused: bad token on ${req.path}`); return res.status(403).type('text/plain').send('Forbidden'); }
+  next();
+}
+
+// Query and body both carry parameters (GET applets send a query string; status callbacks send JSON).
+const params = req => {
+  const out = { ...(req.body && typeof req.body === 'object' ? req.body : {}), ...req.query };
+  delete out.t;
+  for (const [k, v] of Object.entries(out)) if (typeof v === 'string') out[k] = v.replace(/^"(.*)"$/, '$1').slice(0, 2000);
+  return out;
+};
+
+const safely = fn => (req, res) => {
+  try { fn(req, res); } catch (e) {
+    logger.error(`Exotel webhook ${req.path} failed: ${e.message}`);
+    // 200 with no action for bad input we already logged; 500 makes Exotel retry transient failures.
+    if (e.status && e.status < 500) res.status(200).type('text/plain').send('');
+    else res.status(500).type('text/plain').send('');
+  }
+};
+
+router.post('/status', verify, safely((req, res) => {
+  const r = exotel.handleStatusCallback(params(req));
+  res.status(200).json({ ok: true, ...r });
+}));
+
+// Connect applet "dial whom" URL: answers with the employee phone number to ring next.
+router.all('/dial-whom', verify, safely((req, res) => {
+  const r = exotel.dialWhom(params(req));
+  if (process.env.EXOTEL_DIAL_WHOM_FORMAT === 'json') {
+    return res.status(200).json(r.number
+      ? { fetch_after_attempt: true, destination: { numbers: [r.number] }, record: true }
+      : { fetch_after_attempt: false, destination: { numbers: [] } });
+  }
+  res.status(200).type('text/plain').send(r.number || '');
+}));
+
+// Passthru applet placed after Connect: reports what happened. Always 200 ("Choice A").
+router.all('/passthru', verify, safely((req, res) => {
+  exotel.passthru(params(req));
+  res.status(200).type('text/plain').send('OK');
+}));
+
+export default router;

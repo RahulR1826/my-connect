@@ -8,6 +8,9 @@ import * as live from '../telephony/callService.js';
 import { DISPOSITIONS } from '../domain/dispositions.js';
 import { aiAvailable, insightsRow, queueAnalysis, resetAnalysis } from '../ai/callIntelligence.js';
 import { audit } from '../services/auditService.js';
+import { getDb } from '../db/index.js';
+import { getTelephonyConfig } from '../repositories/telephonyConfigRepository.js';
+import * as exotel from '../telephony/exotel/service.js';
 import { handle, httpError } from '../utils/httpError.js';
 import { isoDate, onlyKeys, oneOf, pagination, text } from '../utils/validate.js';
 
@@ -19,19 +22,26 @@ router.get('/calls/dispositions', (req, res) => res.json({ dispositions: DISPOSI
 
 /** Everything the softphone needs after a page load: a live call, and dispositions it still owes (Rule 8). */
 router.get('/calls/softphone', handle((req, res) => {
-  res.json({ live: live.softphoneState(req.user.id), pending: callsRepo.pendingDispositions(req.user.id) });
+  const cfg = getTelephonyConfig();
+  res.json({
+    live: live.softphoneState(req.user.id), pending: callsRepo.pendingDispositions(req.user.id),
+    provider: { name: cfg.provider, label: cfg.providerLabel, live: cfg.live, capabilities: cfg.capabilities },
+    agentPhoneSet: /^\+\d{8,15}$/.test(String(getDb().prepare('SELECT phone FROM users WHERE id = ?').get(req.user.id)?.phone || '')),
+  });
 }));
 
-router.post('/calls/dial', handle((req, res) => {
+router.post('/calls/dial', handle(async (req, res) => {
   onlyKeys(req.body || {}, ['leadId', 'phone', 'socketId'], 'Call');
   const leadId = text(req.body.leadId, 'leadId', { max: 64 });
   const phone = text(req.body.phone, 'Phone', { max: 20 });
   if (!leadId && !phone) throw httpError(400, 'Choose a lead or enter a number to call');
-  const call = live.dial(req.user, req.scope, { leadId, phone, socketId: text(req.body.socketId, 'socketId', { max: 64 }) });
+  const call = await live.dial(req.user, req.scope, { leadId, phone, socketId: text(req.body.socketId, 'socketId', { max: 64 }) });
   res.status(201).json({ call });
 }));
 
-router.post('/calls/:id/hangup', handle((req, res) => {
+router.post('/calls/:id/hangup', handle(async (req, res) => {
+  const row = getDb().prepare('SELECT provider FROM calls WHERE id = ?').get(req.params.id);
+  if (row && row.provider === 'exotel') return res.json(await exotel.hangup(req.user, req.params.id));
   const r = live.agentHangup(req.user, req.params.id);
   if (!r.ok) throw httpError(409, 'This call is not live', 'NOT_LIVE');
   res.json({ ok: true });
@@ -39,6 +49,8 @@ router.post('/calls/:id/hangup', handle((req, res) => {
 
 router.post('/calls/:id/transfer', handle((req, res) => {
   const extension = text(req.body?.extension, 'Extension', { required: true, max: 6 });
+  const row = getDb().prepare('SELECT provider FROM calls WHERE id = ?').get(req.params.id);
+  if (row && row.provider !== 'simulator') throw httpError(409, 'Transfer is not available for Exotel calls in this build. Ask the customer to call the central number and dial the extension, or book a follow-up.', 'PROVIDER_CAPABILITY');
   res.json(live.transfer(req.user, req.params.id, extension));
 }));
 

@@ -6,6 +6,7 @@ import cors from 'cors';
 import { config } from './config/env.js';
 import { initDatabase } from './config/database.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { corsOptions, formBody, jsonBody, originCheck, securityHeaders } from './middleware/security.js';
 import { logger } from './utils/logger.js';
 
 import callbackRoutes from './routes/callbackRoutes.js';
@@ -23,8 +24,10 @@ import erpRoutes from './routes/erpRoutes.js';
 import crmRoutes from './routes/crmRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import callingRoutes from './routes/callingRoutes.js';
+import exotelWebhookRoutes from './routes/exotelWebhookRoutes.js';
+import { setRecordingHandler } from './telephony/exotel/service.js';
 import { recoverInterruptedCalls } from './telephony/callService.js';
-import { onCallAnalysed, resumePendingAnalysis } from './ai/callIntelligence.js';
+import { onCallAnalysed, queueAnalysis, resumePendingAnalysis } from './ai/callIntelligence.js';
 import { callAnalysed } from './telephony/hub.js';
 import { callView } from './repositories/callRepository.js';
 import { requireAuth, requireRole } from './auth/index.js';
@@ -39,30 +42,18 @@ const app = express();
 // Behind a hosting proxy (Render, Railway, Fly) so req.secure and client IPs are right.
 if (process.env.TRUST_PROXY !== 'false') app.set('trust proxy', 1);
 
-// CORS: the app's own origin (single-origin deploy), the Vite dev ports, and PUBLIC_APP_URL.
-const allowedOrigins = [
-  config.frontendUrl,
-  'http://localhost:3000',
-  'http://localhost:5173',
-  'http://127.0.0.1:3000',
-  'http://127.0.0.1:5173',
-  process.env.PUBLIC_APP_URL?.replace(/\/$/, ''),
-].filter(Boolean);
-const sameOrigin = (origin, req) => { try { return new URL(origin).host === req.headers.host; } catch { return false; } };
-
-app.use(cors((req, cb) => {
-  const origin = req.headers.origin;
-  const ok = !origin || sameOrigin(origin, req) || allowedOrigins.includes(origin)
-    || /^https:\/\/[a-z0-9-]+\.vercel\.app$/.test(origin) || /^https:\/\/[a-z0-9-]+\.ngrok(-free)?\.(app|dev)$/.test(origin);
-  if (!ok) return cb(Object.assign(new Error(`CORS: origin ${origin} not allowed`), { status: 403 }));
-  cb(null, { origin: true, credentials: true });
-}));
-
-app.use(express.json({ limit: '50mb' })); // Large for audio base64
-app.use(express.urlencoded({ extended: true }));
+// Exact-origin CORS, security headers, CSRF origin check and bounded request bodies (see middleware/security.js).
+app.disable('x-powered-by');
+app.use(securityHeaders);
+app.use(cors(corsOptions));
+app.use(originCheck);
+app.use(jsonBody);
+app.use(formBody);
 
 // Routes
 app.use('/api/auth',authRoutes);
+// Exotel webhooks: no session (token-authenticated inside); mounted before the sign-in gate.
+app.use('/api/telephony/exotel', exotelWebhookRoutes);
 app.use('/api',(req,res,next)=>{
   // Twilio cannot sign in: its callback routes retain cryptographic signature validation.
   if(req.path==='/health'||(req.method==='POST'&&['/twilio/voice','/twilio/gather','/twilio/status'].includes(req.path))||(req.method==='GET'&&req.path.startsWith('/twilio/audio/')))return next();
@@ -117,6 +108,7 @@ export async function bootstrap() {
   markMissedFollowUps();
   recoverInterruptedCalls();
   onCallAnalysed(id => callAnalysed(callView(id)));
+  setRecordingHandler(id => queueAnalysis(id)); // provider recordings get the same AI review
   resumePendingAnalysis();
   await initDatabase();
   await restoreSessions();

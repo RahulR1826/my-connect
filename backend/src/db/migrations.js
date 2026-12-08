@@ -1,0 +1,51 @@
+// Versioned schema migrations. schema.sql still creates a fresh database; changes to an existing one go
+// here, applied once each, in order, inside a transaction, and recorded in schema_migrations.
+// Rollback: every migration below only adds columns, tables or indexes, so older code ignores them.
+const hasColumn = (db, table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some(c => c.name === col);
+const addColumn = (db, table, col, ddl) => { if (!hasColumn(db, table, col)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`); };
+
+export const MIGRATIONS = [
+  {
+    id: '2026-12-08-01-provider-telephony',
+    up(db) {
+      // Carrier calls: provider state, recording lifecycle (independent of call state) and routing attempts.
+      addColumn(db, 'calls', 'provider_status', 'TEXT');
+      addColumn(db, 'calls', 'recording_status', "TEXT NOT NULL DEFAULT 'none'");
+      addColumn(db, 'calls', 'recording_attempts', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn(db, 'calls', 'recording_next_at', 'TEXT');
+      addColumn(db, 'calls', 'recording_error', 'TEXT');
+      addColumn(db, 'calls', 'provider_recording_url', 'TEXT'); // server-side only; never sent to a browser
+      addColumn(db, 'calls', 'route_attempts', 'TEXT');
+      addColumn(db, 'calls', 'end_reason', 'TEXT');
+      db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_calls_provider_call ON calls(provider, provider_call_id) WHERE provider_call_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_calls_recording_status ON calls(recording_status, recording_next_at);
+        CREATE INDEX IF NOT EXISTS idx_calls_provider_open ON calls(provider, status);
+        CREATE TABLE IF NOT EXISTS provider_events (
+          dedup_key         TEXT PRIMARY KEY,
+          provider          TEXT NOT NULL,
+          provider_call_id  TEXT,
+          call_id           TEXT,
+          event_type        TEXT NOT NULL,
+          status            TEXT,
+          received_at       TEXT NOT NULL,
+          outcome           TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_provider_events_call ON provider_events(provider_call_id);`);
+      addColumn(db, 'telephony_config', 'last_webhook_at', 'TEXT');
+      addColumn(db, 'telephony_config', 'last_provider_error', 'TEXT');
+      addColumn(db, 'telephony_config', 'last_provider_error_at', 'TEXT');
+    },
+  },
+];
+
+export function runMigrations(db) {
+  db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`);
+  const done = new Set(db.prepare('SELECT id FROM schema_migrations').all().map(r => r.id));
+  for (const m of MIGRATIONS) {
+    if (done.has(m.id)) continue;
+    db.transaction(() => {
+      m.up(db);
+      db.prepare('INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)').run(m.id, new Date().toISOString());
+    })();
+  }
+}

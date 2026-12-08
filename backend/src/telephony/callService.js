@@ -19,6 +19,7 @@ import { httpError } from '../utils/httpError.js';
 import { normalizeNumber } from '../services/twilioService.js';
 import { logger } from '../utils/logger.js';
 import * as hub from './hub.js';
+import * as exotel from './exotel/service.js';
 
 const live = new Map();        // callId -> live call state
 const handsets = new Map();    // customer socketId -> { phone, anyNumber, callId }
@@ -26,10 +27,12 @@ const lastOffered = new Map(); // userId -> ms; round-robin rotates to whoever w
 
 const PROVIDER_LABEL = { twilio: 'Twilio', exotel: 'Exotel', plivo: 'Plivo' };
 const ringMs = () => Number(process.env.RING_TIMEOUT_MS) || (getTelephonyConfig()?.ringTimeoutSec || 25) * 1000;
-const userRow = id => (id ? getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) : null);
-const agentOnLiveCall = userId => [...live.values()].some(c => c.agentId === userId);
+export const userRow = id => (id ? getDb().prepare('SELECT * FROM users WHERE id = ?').get(id) : null);
+/** On a call: a live simulator call in memory, or an open carrier call (Exotel) in the database. */
+export const agentOnLiveCall = userId => [...live.values()].some(c => c.agentId === userId)
+  || Boolean(getDb().prepare("SELECT 1 FROM calls WHERE employee_id = ? AND provider <> 'simulator' AND status IN ('initiated','ringing','answered') LIMIT 1").get(userId));
 
-function setStatus(userId, status) {
+export function setStatus(userId, status) {
   if (!userId) return;
   getDb().prepare('UPDATE users SET agent_status = ? WHERE id = ?').run(status, userId);
   hub.presence(userRow(userId));
@@ -43,26 +46,24 @@ function routable(u) {
 function requireSimulator() {
   const cfg = getTelephonyConfig();
   if (cfg.provider !== 'simulator') {
-    throw httpError(409, `Live calling through ${PROVIDER_LABEL[cfg.provider] || cfg.provider} is not switched on in this build. The Super Admin can select the built-in simulator in Central telephony.`, 'PROVIDER_UNAVAILABLE');
+    throw httpError(409, `The organisation's calls now go through ${PROVIDER_LABEL[cfg.provider] || cfg.provider}. The customer phone simulator only works while the Super Admin has the built-in simulator selected.`, 'PROVIDER_UNAVAILABLE');
   }
   return cfg;
 }
 
-function publish(callId) {
+export function publish(callId) {
   const view = callView(callId);
   hub.callActivity(view);
   return view;
 }
 
 // ── Outbound: click-to-call ──────────────────────────────────────────────────
-export function dial(user, scope, { leadId, phone, socketId }) {
+/** Checks shared by every provider: disposition gate (Rule 8), one call at a time, scope and DND. */
+export function prepareOutbound(user, scope, { leadId, phone }) {
   const db = getDb();
-  if (!hub.ownsSocket(user.id, socketId)) throw httpError(409, 'Your softphone is not connected. Reload the page and try again.', 'SOFTPHONE_OFFLINE');
   if (hasPendingDisposition(user.id)) throw httpError(409, 'Submit the disposition for your last call before placing another', 'DISPOSITION_PENDING');
   const me = userRow(user.id);
   if (agentOnLiveCall(user.id) || ['ringing', 'on_call'].includes(me.agent_status)) throw httpError(409, 'You are already on a call', 'AGENT_BUSY');
-  const cfg = requireSimulator();
-
   let lead = null;
   let customerPhone;
   if (leadId) {
@@ -75,7 +76,21 @@ export function dial(user, scope, { leadId, phone, socketId }) {
     lead = db.prepare(`SELECT l.* FROM leads l WHERE l.phone = ? AND ${w.sql} ORDER BY l.updated_at DESC LIMIT 1`).get(customerPhone, ...w.params) || null;
   }
   if (lead?.status === 'dnd') throw httpError(409, `${lead.name} asked not to be called again`, 'LEAD_DND');
+  return { me, lead, customerPhone };
+}
 
+/** Click-to-call through whichever provider the Super Admin selected. Exotel is asynchronous (HTTP). */
+export function dial(user, scope, { leadId, phone, socketId }) {
+  const cfg = getTelephonyConfig();
+  if (cfg.provider === 'exotel') return exotel.dialOutbound(user, scope, { leadId, phone }, cfg);
+  if (!hub.ownsSocket(user.id, socketId)) throw httpError(409, 'Your softphone is not connected. Reload the page and try again.', 'SOFTPHONE_OFFLINE');
+  const { me, lead, customerPhone } = prepareOutbound(user, scope, { leadId, phone });
+  requireSimulator();
+  return dialSimulator(me, lead, customerPhone, socketId, cfg);
+}
+
+function dialSimulator(me, lead, customerPhone, socketId, cfg) {
+  const db = getDb();
   const id = newId();
   const now = nowIso();
   db.prepare(`INSERT INTO calls (id, direction, mode, provider, central_number_used, customer_phone, lead_id, branch_id, team_id, employee_id, extension, status, started_at)
@@ -172,7 +187,7 @@ function agentDeclined(callId, userId, reason) {
 }
 
 /** Nobody took an inbound (or transferred) call: log it missed and create a call-back follow-up. */
-function missCall(c, { reason }) {
+export function missCall(c, { reason }) {
   clearTimeout(c.timer);
   live.delete(c.id);
   const db = getDb();
@@ -395,12 +410,17 @@ export function afterDisposition(userId, remaining) {
 /** What the signed-in user's softphone should show right now. */
 export function softphoneState(userId) {
   const c = [...live.values()].find(x => x.agentId === userId);
-  return c ? { call: callView(c.id), phase: c.phase, mine: true } : null;
+  if (c) return { call: callView(c.id), phase: c.phase, mine: true };
+  const carrier = getDb().prepare("SELECT id, status, provider_status FROM calls WHERE employee_id = ? AND provider <> 'simulator' AND status IN ('initiated','ringing','answered') ORDER BY started_at DESC LIMIT 1").get(userId);
+  if (!carrier) return null;
+  const inProgress = carrier.status === 'answered' || carrier.provider_status === 'in-progress';
+  return { call: callView(carrier.id), phase: inProgress ? 'connected' : 'ringing', mine: true, viaPhone: true };
 }
 
 /** Live calls a supervisor may see (wallboard). */
 export function liveCalls(scope) {
-  return [...live.values()].map(c => callView(c.id)).filter(v => v && (
+  const carrier = getDb().prepare("SELECT id FROM calls WHERE provider <> 'simulator' AND status IN ('initiated','ringing','answered')").all().map(r => r.id);
+  return [...[...live.values()].map(c => c.id), ...carrier].map(id => callView(id)).filter(v => v && (
     scope.role === 'super_admin' ? (!scope.branchId || v.branchId === scope.branchId)
       : scope.role === 'branch_admin' ? v.branchId === scope.branchId
         : scope.role === 'team_leader' ? v.branchId === scope.branchId && (v.teamId === scope.teamId || v.employeeId === scope.userId)
@@ -415,9 +435,10 @@ export function recoverInterruptedCalls() {
       status = CASE WHEN answered_at IS NOT NULL THEN 'completed' WHEN direction = 'outbound' THEN 'missed' ELSE 'missed' END,
       ended_at = COALESCE(ended_at, ?),
       disposition_status = CASE WHEN employee_id IS NOT NULL AND (answered_at IS NOT NULL OR (direction = 'outbound' AND transferred_from_call_id IS NULL)) THEN 'awaiting_disposition' ELSE 'not_required' END
-    WHERE status IN ('initiated', 'ringing', 'answered')`).run(now);
+    WHERE status IN ('initiated', 'ringing', 'answered') AND provider = 'simulator'`).run(now);
   db.prepare(`UPDATE users SET agent_status = CASE WHEN EXISTS (SELECT 1 FROM calls c WHERE c.employee_id = users.id AND c.disposition_status = 'awaiting_disposition') THEN 'wrap_up' ELSE 'offline' END
-    WHERE agent_status IN ('ringing', 'on_call', 'available', 'wrap_up', 'break')`).run();
+    WHERE agent_status IN ('ringing', 'on_call', 'available', 'wrap_up', 'break')
+      AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.employee_id = users.id AND c.provider <> 'simulator' AND c.status IN ('initiated','ringing','answered'))`).run();
   if (r.changes) logger.warn(`Closed ${r.changes} call(s) interrupted by a restart`);
 }
 

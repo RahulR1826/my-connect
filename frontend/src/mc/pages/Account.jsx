@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { auth, errorMessage } from '../api';
-import { ROLE_LABEL } from '../format';
+import { auth, errorMessage, org } from '../api';
+import { ROLE_LABEL, phone as fmtPhone } from '../format';
 import { Button, ErrorNote, Ext, Field, PageHeader, Panel, useToast } from '../ui';
 
 export default function Account() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const toast = useToast();
   const [f, setF] = useState({ currentPassword: '', newPassword: '', confirm: '' });
   const [busy, setBusy] = useState(false);
@@ -32,6 +32,7 @@ export default function Account() {
           </dl>
           <p className="mc-muted" style={{ marginTop: 14, fontSize: 13 }}>Your name, role and team are managed by your administrator.</p>
         </Panel>
+        <MobilePanel user={user} refresh={refresh} />
         <Panel title="Change password">
           <form className="mc-stack" onSubmit={save}>
             <ErrorNote error={error} />
@@ -43,5 +44,31 @@ export default function Account() {
         </Panel>
       </div>
     </>
+  );
+}
+
+/** The employee's own mobile. With a live carrier (Exotel) this is the phone that rings for every call. */
+function MobilePanel({ user, refresh }) {
+  const toast = useToast();
+  const [value, setValue] = useState(user.phone || '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const save = async e => {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try { await org.updateUser(user.id, { phone: value.trim() || null }); await refresh(); toast('Mobile number saved'); }
+    catch (err) { setError(errorMessage(err)); } finally { setBusy(false); }
+  };
+  return (
+    <Panel title="Your mobile number">
+      <form className="mc-stack" onSubmit={save}>
+        <ErrorNote error={error} />
+        <p className="mc-muted" style={{ margin: 0, fontSize: 13.5 }}>When the company uses live calling, the call rings this phone first and then the customer. In simulator mode it is not used.</p>
+        <Field label="Mobile" hint={user.phone ? `Saved: ${fmtPhone(user.phone)}` : 'Not set. You cannot place live calls until it is set.'}>
+          <input className="mc-input" inputMode="tel" autoComplete="tel" placeholder="+91 98765 43210" value={value} onChange={e => setValue(e.target.value)} />
+        </Field>
+        <div><Button type="submit" variant="primary" loading={busy}>Save mobile number</Button></div>
+      </form>
+    </Panel>
   );
 }

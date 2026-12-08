@@ -15,6 +15,9 @@ process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
 process.env.TWILIO_ACCOUNT_SID = ''; process.env.TWILIO_AUTH_TOKEN = ''; process.env.TWILIO_PHONE_NUMBER = '';
 process.env.DEMO_MODE = 'true';
+// These suites reconfigure telephony as the demo Super Admin; the public-demo lock has its own test.
+process.env.DEMO_ALLOW_TELEPHONY_CHANGES = 'true';
+process.env.TELEPHONY_ENCRYPTION_KEY = 'test-key-0123456789abcdef';
 process.env.RING_TIMEOUT_MS = '1500';
 process.env.PRESENCE_GRACE_MS = '100';
 process.env.TURN_URLS = 'turn:relay.test:3478,turns:relay.test:5349';
@@ -185,7 +188,7 @@ test('outbound click-to-call uses the central outgoing number and ends in a mand
 const nextStatus = s => (['converted', 'dnd'].includes(s) ? s : s === 'lost' ? 'follow_up' : ({ new: 'follow_up', contacted: 'follow_up', interested: 'follow_up', follow_up: 'follow_up' })[s]);
 
 test('recordings: saved automatically, playable only by administrators of the branch (Rules 5–7)', async () => {
-  const form = () => { const f = new FormData(); f.append('audio', new Blob([Buffer.alloc(2048, 7)], { type: 'audio/webm;codecs=opus' }), 'call.webm'); return f; };
+  const form = () => { const f = new FormData(); f.append('audio', new Blob([Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(2044, 7)])], { type: 'audio/webm;codecs=opus' }), 'call.webm'); return f; };
   assert.equal((await as('arjun').upload(`/calls/${recordedCallId}/recording`, form())).status, 404, 'only the call\'s own softphone uploads');
   const up = await as('priya').upload(`/calls/${recordedCallId}/recording`, form());
   assert.equal(up.status, 201, JSON.stringify(up.data));

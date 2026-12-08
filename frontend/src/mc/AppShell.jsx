@@ -134,7 +134,9 @@ function TrunkBar({ onMenu }) {
         <PhoneOutgoing size={17} />
         <div><small>Central outgoing</small><b>{numbers ? phone(numbers.outgoingNumber) : '…'}</b></div>
       </div>
-      {numbers && <div className="mc-trunk-provider">via {PROVIDER_LABEL[numbers.provider]}</div>}
+      {numbers && (numbers.live
+        ? <div className="mc-trunk-provider" title="Calls go over the real phone network. Each call is billed by the provider."><span className="mc-mode mc-mode-live">Live</span>Real calls via {PROVIDER_LABEL[numbers.provider]}</div>
+        : <div className="mc-trunk-provider" title="Calls run between browsers. No phone network is used."><span className="mc-mode">Simulator</span>No real phone calls</div>)}
       <div className="mc-trunk-me">
         <span className="mc-ext"><small>Your extension</small>{user.extension}</span>
         <span className={`mc-signal mc-signal-${user.agentStatus}`}><i /></span>

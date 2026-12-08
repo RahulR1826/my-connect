@@ -6,6 +6,7 @@ import { startTunnel } from './services/tunnelService.js';
 import { startCampaignWorker } from './services/campaignService.js';
 import { reconcilePhoneCalls } from './services/phoneCallService.js';
 import { attachRealtime } from './telephony/socket.js';
+import { startExotelWorker } from './telephony/exotel/service.js';
 import { markMissedFollowUps } from './repositories/followUpRepository.js';
 
 bootstrap().then(async(app) => {
@@ -16,6 +17,7 @@ bootstrap().then(async(app) => {
     startCampaignWorker();
     startCallbackWorker();
     setInterval(reconcilePhoneCalls, 5000).unref();
+    startExotelWorker(); // reconciles carrier calls and fetches provider recordings
     setInterval(() => { try { markMissedFollowUps(); } catch (e) { logger.warn(`Follow-up sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
   });
 
