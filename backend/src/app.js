@@ -24,6 +24,7 @@ import erpRoutes from './routes/erpRoutes.js';
 import crmRoutes from './routes/crmRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import callingRoutes from './routes/callingRoutes.js';
+import complianceRoutes from './routes/complianceRoutes.js';
 import exotelWebhookRoutes from './routes/exotelWebhookRoutes.js';
 import { setRecordingHandler } from './telephony/exotel/service.js';
 import { recoverInterruptedCalls } from './telephony/callService.js';
@@ -66,6 +67,7 @@ app.use('/api', erpRoutes);
 app.use('/api', crmRoutes);
 app.use('/api', reportRoutes);
 app.use('/api', callingRoutes);
+app.use('/api', complianceRoutes);
 
 // NexusCall AI engine (AI campaigns, browser voice agent, knowledge gaps): Super Admin only.
 // Twilio's own signed callbacks were let through above and are verified in twilioRoutes.

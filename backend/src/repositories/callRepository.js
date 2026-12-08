@@ -17,7 +17,7 @@ const CLOSED = ['converted', 'lost', 'dnd'];
 
 const SELECT = `SELECT c.*, l.name AS lead_name, l.company AS lead_company, l.status AS lead_status, l.priority AS lead_priority,
     u.name AS employee_name, b.name AS branch_name, b.code AS branch_code,
-    r.id AS recording_id, r.source AS recording_source, r.duration_sec AS recording_duration, r.size_bytes AS recording_size, r.qa_status, r.qa_score, r.qa_review_status
+    r.id AS recording_id, r.source AS recording_source, r.duration_sec AS recording_duration, r.size_bytes AS recording_size, r.qa_status, r.qa_score, r.qa_review_status, r.purged_at AS recording_purged_at
   FROM calls c
   LEFT JOIN leads l ON l.id = c.lead_id
   LEFT JOIN users u ON u.id = c.employee_id
@@ -40,7 +40,7 @@ export function mapCall(r, { admin = false } = {}) {
     qa: r.qa_status ? { status: r.qa_status, score: r.qa_score ?? null, reviewStatus: r.qa_review_status || 'unreviewed' } : null,
     startedAt: r.started_at, answeredAt: r.answered_at, endedAt: r.ended_at,
   };
-  if (admin) out.recording = r.recording_id && r.recording_source !== 'transcript' ? { id: r.recording_id, durationSec: r.recording_duration, sizeBytes: r.recording_size, qaStatus: r.qa_status, qaScore: r.qa_score } : null;
+  if (admin) out.recording = r.recording_id && r.recording_source !== 'transcript' && !r.recording_purged_at ? { id: r.recording_id, durationSec: r.recording_duration, sizeBytes: r.recording_size, qaStatus: r.qa_status, qaScore: r.qa_score } : null;
   return out;
 }
 
@@ -228,6 +228,7 @@ export function recordingForPlayback(scope, callId) {
     FROM call_recordings r JOIN calls c ON c.id = r.call_id LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id
     WHERE r.call_id = ? AND r.source = 'audio' AND ${w.sql}`).get(callId, ...w.params);
   if (!row) throw notFound('Recording');
+  if (row.purged_at) throw httpError(410, 'This recording was removed under the recording retention policy', 'RECORDING_PURGED');
   const file = path.join(recordingsDir(), path.basename(row.storage_key));
   if (!existsSync(file)) throw notFound('Recording file');
   return { ...row, file };

@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { motion, useReducedMotion } from 'framer-motion';
 import {
   AudioLines, Building2, Disc3, FileBarChart, Gauge, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone,
-  PhoneIncoming, PhoneOutgoing, ScrollText, Settings2, Sparkles, Users, Waypoints,
+  PhoneIncoming, PhoneOutgoing, ScrollText, Settings2, ShieldCheck, Sparkles, Users, Waypoints,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { auth, errorMessage, telephony } from './api';
@@ -30,6 +30,7 @@ export function navFor(role) {
           { to: '/branches', label: 'Branches', icon: Building2 },
           { to: '/people', label: 'People & extensions', icon: Users },
           { to: '/telephony', label: 'Central telephony', icon: Waypoints },
+          { to: '/compliance', label: 'Compliance', icon: ShieldCheck },
           { to: '/audit', label: 'Audit log', icon: ScrollText },
         ] },
         { group: 'AI studio', items: [
@@ -43,6 +44,7 @@ export function navFor(role) {
         { items: [overview, leads, { to: '/leads/import', label: 'Import leads', icon: FileUp }, followUps, callLog, recordings, reportsNav, qualityNav] },
         { group: 'Branch', items: [
           { to: '/people', label: 'People & teams', icon: Users },
+          { to: '/compliance', label: 'Compliance', icon: ShieldCheck },
           { to: '/audit', label: 'Audit log', icon: ScrollText },
         ] },
       ];

@@ -26,6 +26,7 @@ import * as hub from '../hub.js';
 import { claimForAria } from '../../aria/overflow.js';
 import { agentOnLiveCall, missCall, prepareOutbound, publish, setStatus, userRow } from '../callService.js';
 import { createExotelClient, ExotelError } from './client.js';
+import { assertCallable } from '../../compliance/suppression.js';
 
 // ── Injection points (tests replace the HTTP layer and the analysis queue) ──
 let fetchImpl = (...a) => globalThis.fetch(...a);
@@ -39,7 +40,14 @@ export function ariaExotelClient() { return client(); }
 function client() {
   const creds = exotelCredentials();
   if (!creds.complete) throw httpError(409, 'Exotel is selected but its account details are missing. Ask the Super Admin to finish Central telephony.', 'PROVIDER_NOT_CONFIGURED');
-  return createExotelClient(creds, { fetchImpl });
+  const api = createExotelClient(creds, { fetchImpl });
+  // Phase 8: last line of defence. No outbound call reaches Exotel for a number on the Do Not Call list,
+  // whichever path asked for it (Connect rings `to`; AgentStream rings `from`, the customer).
+  return {
+    ...api,
+    connect: opts => { assertCallable(opts.to, { path: 'exotel_connect' }); return api.connect(opts); },
+    connectStream: opts => { assertCallable(opts.from, { path: 'exotel_aria' }); return api.connectStream(opts); },
+  };
 }
 
 const ringSec = () => getTelephonyConfig()?.ringTimeoutSec || 25;

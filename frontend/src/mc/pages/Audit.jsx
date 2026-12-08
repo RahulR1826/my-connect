@@ -4,7 +4,7 @@ import { org } from '../api';
 import { ROLE_LABEL, dateTime } from '../format';
 import { Button, Empty, ErrorNote, Loading, PageHeader, Panel, useLoad } from '../ui';
 
-const ACTION_LABEL = {
+export const ACTION_LABEL = {
   'auth.login': 'Signed in', 'auth.login_failed': 'Failed sign-in attempt', 'auth.password_changed': 'Changed their password',
   'branch.created': 'Created a branch', 'branch.updated': 'Updated a branch', 'team.created': 'Created a team', 'team.updated': 'Updated a team',
   'user.created': 'Created an account', 'user.updated': 'Updated an account', 'user.password_reset': 'Reset a password',
@@ -14,6 +14,11 @@ const ACTION_LABEL = {
   'qa.score_overridden': 'Changed a call quality score', 'qa.score_confirmed': 'Confirmed a call quality score',
   'lead.priority_suggestion_accepted': 'Accepted a priority suggestion', 'lead.priority_suggestion_overridden': 'Kept a priority against the suggestion',
   'transcript.viewed': 'Read a call transcript', 'call.reanalysed': 'Ran the AI review again',
+  'compliance.dnd_blocked': 'Was stopped from calling a Do Not Call number', 'compliance.dnd_added': 'Added a number to Do Not Call',
+  'compliance.dnd_removed': 'Took a number off Do Not Call', 'compliance.consent_recorded': 'Recorded customer consent',
+  'compliance.policy_updated': 'Changed the compliance policy', 'compliance.retention_run': 'Removed old recordings',
+  'compliance.alert_acknowledged': 'Acknowledged a compliance alert', 'compliance.call_reviewed': 'Reviewed an ARIA call',
+  'audit.exported': 'Exported the audit log', 'report.exported': 'Exported a report',
 };
 
 function describe(e) {

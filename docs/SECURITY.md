@@ -33,6 +33,14 @@
 ## Audit
 
 Telephony changes, connection tests, user changes and password resets are written to the audit log.
+So are recording plays and refusals, transcript views, report and audit exports, QA score changes, and every
+Compliance Centre action (Do Not Call additions and removals, consent records, policy changes, retention runs,
+alert acknowledgements, ARIA call reviews). Calls stopped by the Do Not Call list are logged with the number masked.
+Administrators see their branch's sensitive-access log and can export the audit log as CSV (Compliance → Access log).
+
+## Compliance controls
+
+Do Not Call, consent, recording notice, retention and alerts are described in [OPERATIONS.md](OPERATIONS.md#compliance-controls).
 
 ## Never commit
 

@@ -9,6 +9,7 @@ import { attachRealtime } from './telephony/socket.js';
 import { startExotelWorker } from './telephony/exotel/service.js';
 import { attachAriaStream } from './aria/exotelTransport.js';
 import { markMissedFollowUps } from './repositories/followUpRepository.js';
+import { startRetentionJob } from './compliance/retention.js';
 
 bootstrap().then(async(app) => {
   await recoverCallbacks();
@@ -19,6 +20,7 @@ bootstrap().then(async(app) => {
     startCallbackWorker();
     setInterval(reconcilePhoneCalls, 5000).unref();
     startExotelWorker(); // reconciles carrier calls and fetches provider recordings
+    startRetentionJob(); // removes old recordings daily, only if the Super Admin turned it on
     setInterval(() => { try { markMissedFollowUps(); } catch (e) { logger.warn(`Follow-up sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
   });
   attachAriaStream(server); // ARIA voice over Exotel AgentStream (wss)

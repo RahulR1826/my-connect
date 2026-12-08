@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { synthesizeSpeech } from './ttsService.js';
+import { assertCallable } from '../compliance/suppression.js';
 
 const API = 'https://api.twilio.com/2010-04-01';
 
@@ -36,6 +37,7 @@ export function normalizeNumber(raw = '') {
 }
 
 export async function createOutboundCall(to, sessionId) {
+  assertCallable(to, { path: 'twilio' }); // Phase 8: never reach the provider for a Do Not Call number
   const base = getPublicUrl();
   const params = new URLSearchParams({
     To: to,

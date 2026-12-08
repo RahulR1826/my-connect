@@ -1,4 +1,5 @@
 import { crmDoNotCall } from '../aria/crmBridge.js';
+import { isSuppressed, suppress } from '../compliance/suppression.js';
 import { randomUUID } from 'crypto';
 import { listRecords, putRecord } from '../config/database.js';
 
@@ -22,9 +23,14 @@ export async function updateContact(id, updates) {
   const c = (await listRecords('contacts')).find(c => c.id === id);
   if (c) await putRecord('contacts', id, { ...c, ...updates });
 }
-// One suppression list: ARIA's own DND records and CRM leads marked "do not call".
-export async function isDoNotCall(phone) { return crmDoNotCall(phone) || (await listRecords('dnd')).some(r => r.phone === phone); }
-export async function addDoNotCall(phone) { if (phone) await putRecord('dnd', phone, { phone, createdAt: new Date().toISOString() }); }
+// One suppression list (Phase 8): the central suppression_list table, CRM leads marked "do not call" in any
+// branch, and ARIA's older DND records (still read, for data stored before the central list existed).
+export async function isDoNotCall(phone) { return isSuppressed(phone) || crmDoNotCall(phone) || (await listRecords('dnd')).some(r => r.phone === phone); }
+export async function addDoNotCall(phone) {
+  if (!phone) return;
+  try { suppress(phone, { source: 'aria', reason: 'Customer asked ARIA not to call again' }); } catch { /* not a valid number: keep the legacy record only */ }
+  await putRecord('dnd', phone, { phone, createdAt: new Date().toISOString() });
+}
 export function contactStats(contacts) {
   const stats = { total: contacts.length, pending: 0, active: 0, completed: 0, failed: 0, skipped: 0 };
   for (const c of contacts) {

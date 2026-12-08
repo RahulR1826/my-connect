@@ -11,6 +11,7 @@ import { scheduleRetry } from '../aria/campaignCrm.js';
 import { releaseAria } from '../aria/overflow.js';
 import { ariaTransport, exotelAriaStatus, placeExotelAriaCall } from '../aria/exotelTransport.js';
 import { assertLiveCallAllowed } from './demoGuard.js';
+import { assertCallable } from '../compliance/suppression.js';
 
 /** Whether ARIA can place phone calls now, through whichever transport is in use (Exotel or Twilio). */
 export function ariaPhoneReady() {
@@ -45,7 +46,7 @@ async function placePhoneCallInternal({ phone, customerInfo = {}, campaignId = n
   if (transport === 'exotel') { const st = exotelAriaStatus(); if (!st.ready) throw Object.assign(new Error(`ARIA over Exotel needs ${st.missing.join(', ')}.`), { status: 503 }); }
   const to = normalizeNumber(phone || customerInfo.phone);
   if (!to) throw Object.assign(new Error('Enter a valid phone number, e.g. +918148645121'), { status: 400 });
-  if (await isDoNotCall(to)) throw Object.assign(new Error('This number requested Do Not Call and is blocked.'), { status: 409 });
+  if (await isDoNotCall(to)) { assertCallable(to, { path: campaignId ? 'aria_campaign' : callbackId ? 'aria_callback' : 'aria_phone' }); throw Object.assign(new Error('This number requested Do Not Call and is blocked.'), { status: 409 }); }
   if (transport === 'exotel') assertLiveCallAllowed(to); // public demo: only approved test numbers
   const sessionId = randomUUID();
   const context = { customerName: customerInfo.name || 'there', customerPhone: to, customerCompany: customerInfo.company || '', customerRole: customerInfo.role || '', leadId: customerInfo.leadId || null, campaignId, agentName: 'Aria', campaignName: customerInfo.campaignName || 'NexusCall Demo', campaignObjective: customerInfo.campaignObjective || 'introduce NexusCall and book a 15-minute demo' };

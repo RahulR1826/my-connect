@@ -6,6 +6,7 @@ import { generateConversationalResponse } from './llmService.js';
 import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 import { selectKnowledge, conversationMessages } from './knowledgeService.js';
+import { recordingNoticeText } from '../compliance/policy.js';
 
 const INTENTS=['Interested','Not Interested','Callback Requested','Needs More Information','Meeting Requested','Not Available','Do Not Call','Unknown'];
 const SENTIMENTS=['Positive','Neutral','Negative'];
@@ -100,7 +101,9 @@ function openingPurpose(ctx){
 }
 export async function generateOpeningGreeting(ctx={}){
   const name=ctx.customerName&&ctx.customerName!=='there'?' '+ctx.customerName.split(' ')[0]:'';
-  const identity='Hi'+name+', this is '+(ctx.agentName||'Aria')+', the AI assistant for '+(ctx.businessName||'NexusCall')+'. ';
+  // Phase 8: the recording notice set in the Compliance Centre (off by default) is said before anything else.
+  const notice=recordingNoticeText();
+  const identity=(notice?notice+' ':'')+'Hi'+name+', this is '+(ctx.agentName||'Aria')+', the AI assistant for '+(ctx.businessName||'NexusCall')+'. ';
   if(ctx.callbackReason)return identity+'You asked me to call back about '+ctx.callbackReason+'. Is now still a good time?';
   return identity+openingPurpose(ctx)+' Is now a good time for a quick chat?';
 }

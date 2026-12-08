@@ -10,6 +10,7 @@
 import { getDb } from '../db/index.js';
 import { listRecords, putRecord, getCampaigns, getCampaign, updateCampaign } from '../config/database.js';
 import { normalizeNumber } from '../services/twilioService.js';
+import { getPolicy as getCompliancePolicy, hasCallConsent } from '../compliance/policy.js';
 
 export const CLOSED_LEAD = ['converted', 'lost', 'dnd'];
 const OPEN_LEAD = ['new', 'contacted', 'interested', 'follow_up'];
@@ -98,13 +99,14 @@ function audienceQuery({ branchId, statuses, sources, leadIds, limit }) {
 
 async function suppressedPhones() {
   const set = new Set((await listRecords('dnd')).map(r => r.phone));
+  for (const r of getDb().prepare('SELECT phone FROM suppression_list WHERE removed_at IS NULL').all()) set.add(r.phone);
   for (const r of getDb().prepare("SELECT phone FROM leads WHERE status = 'dnd'").all()) set.add(r.phone);
   return set;
 }
 
 /**
  * Adds CRM leads to a campaign. With dryRun, only counts. Returns
- * { matched, added, skipped: { closed, dnd, invalid, duplicate, otherCampaign }, sample }.
+ * { matched, added, skipped: { closed, dnd, invalid, duplicate, otherCampaign, noConsent }, sample }.
  */
 export async function addLeadsToCampaign(campaignId, filter = {}, { dryRun = false } = {}) {
   const campaign = await getCampaign(campaignId);
@@ -118,13 +120,15 @@ export async function addLeadsToCampaign(campaignId, filter = {}, { dryRun = fal
   const here = new Set(contacts.filter(c => c.campaignId === campaignId).flatMap(c => [c.phone, c.leadId].filter(Boolean)));
   const elsewhere = new Set(contacts.filter(c => running.has(c.campaignId) && (c.status === 'pending' || ACTIVE_CONTACT.includes(c.status))).flatMap(c => [c.phone, c.leadId].filter(Boolean)));
 
-  const skipped = { closed: 0, dnd: 0, invalid: 0, duplicate: 0, otherCampaign: 0 };
+  const skipped = { closed: 0, dnd: 0, invalid: 0, duplicate: 0, otherCampaign: 0, noConsent: 0 };
+  const needConsent = getCompliancePolicy().consent.requireForCampaigns;
   const picked = [];
   for (const l of leads) {
     const phone = normalizeNumber(l.phone || '');
     if (CLOSED_LEAD.includes(l.status)) { skipped[l.status === 'dnd' ? 'dnd' : 'closed']++; continue; }
     if (!phone) { skipped.invalid++; continue; }
     if (dnd.has(phone)) { skipped.dnd++; continue; }
+    if (needConsent && !hasCallConsent(phone)) { skipped.noConsent++; continue; }
     if (here.has(phone) || here.has(l.id)) { skipped.duplicate++; continue; }
     if (elsewhere.has(phone) || elsewhere.has(l.id)) { skipped.otherCampaign++; continue; }
     here.add(phone); here.add(l.id);
@@ -141,6 +145,8 @@ export async function addLeadsToCampaign(campaignId, filter = {}, { dryRun = fal
 // ── Dial-time eligibility and retries ──────────────────────────────────────────────────────────────────────
 /** Why a contact must not be dialled right now, or null. 'wait' reasons keep it pending; others skip it. */
 export function leadBlock(contact) {
+  // Phase 8: when the policy asks for it, campaigns call only numbers with recorded consent to calls.
+  if (getCompliancePolicy().consent.requireForCampaigns && !hasCallConsent(contact.phone)) return 'No recorded consent to calls';
   if (!contact.leadId) return null;
   const lead = getDb().prepare('SELECT status FROM leads WHERE id = ?').get(contact.leadId);
   if (!lead) return 'Lead was deleted from the CRM';

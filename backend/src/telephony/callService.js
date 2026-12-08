@@ -17,6 +17,7 @@ import { callView, ensureLeadForCall, hasPendingDisposition, systemFollowUp } fr
 import { scopeWhere } from '../auth/scope.js';
 import { httpError } from '../utils/httpError.js';
 import { normalizeNumber } from '../services/twilioService.js';
+import { assertCallable } from '../compliance/suppression.js';
 import { logger } from '../utils/logger.js';
 import * as hub from './hub.js';
 import * as exotel from './exotel/service.js';
@@ -76,6 +77,8 @@ export function prepareOutbound(user, scope, { leadId, phone }) {
     lead = db.prepare(`SELECT l.* FROM leads l WHERE l.phone = ? AND ${w.sql} ORDER BY l.updated_at DESC LIMIT 1`).get(customerPhone, ...w.params) || null;
   }
   if (lead?.status === 'dnd') throw httpError(409, `${lead.name} asked not to be called again`, 'LEAD_DND');
+  // Phase 8: the central Do Not Call list covers every branch, ARIA requests and withdrawn consent.
+  assertCallable(customerPhone, { path: 'manual', user, branchId: lead?.branch_id || me.branch_id || null, entityId: lead?.id || null });
   return { me, lead, customerPhone };
 }
 

@@ -5,7 +5,7 @@ import api from '../services/api';
 
 const STATUSES = [['new', 'New'], ['contacted', 'Contacted'], ['interested', 'Interested'], ['follow_up', 'Follow-up']];
 const DISPOSITIONS = { interested: 'Interested', not_interested: 'Not interested', callback_requested: 'Callback booked', information_shared: 'Info shared', dnd_requested: 'Asked not to be called', busy: 'Busy', no_answer: 'No answer', switched_off: 'Unreachable' };
-const SKIP_LABELS = { closed: 'already converted or lost', dnd: 'on Do Not Call', invalid: 'invalid number', duplicate: 'already in this campaign', otherCampaign: 'queued in another campaign' };
+const SKIP_LABELS = { closed: 'already converted or lost', dnd: 'on Do Not Call', invalid: 'invalid number', duplicate: 'already in this campaign', otherCampaign: 'queued in another campaign', noConsent: 'no recorded consent to calls' };
 const err = e => e.response?.data?.error || e.message;
 
 /** Page-wide banner: the global stop for every ARIA campaign call. */

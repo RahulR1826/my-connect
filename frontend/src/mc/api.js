@@ -97,6 +97,28 @@ export const quality = {
   report: params => data(api.get('/qa/report', { params })),
 };
 
+/** Phase 8: Compliance Centre. */
+export const compliance = {
+  overview: () => data(api.get('/compliance/overview')),
+  alerts: () => data(api.get('/compliance/alerts')),
+  ackAlert: (key, note) => data(api.post('/compliance/alerts/ack', { key, note })),
+  suppression: params => data(api.get('/compliance/suppression', { params })),
+  check: phone => data(api.get('/compliance/suppression/check', { params: { phone } })),
+  suppress: body => data(api.post('/compliance/suppression', body)),
+  unsuppress: (phone, reason) => data(api.post('/compliance/suppression/remove', { phone, reason })),
+  consents: params => data(api.get('/compliance/consents', { params })),
+  recordConsent: body => data(api.post('/compliance/consents', body)),
+  reviews: status => data(api.get('/compliance/reviews', { params: { status } })),
+  review: (callId, body) => data(api.post(`/compliance/reviews/${callId}`, body)),
+  accessLog: params => data(api.get('/compliance/access-log', { params })),
+  /** Same-origin link; the session cookie authorises it and the server audits the export. */
+  auditCsvUrl: ({ from, to }) => `/api/compliance/audit.csv?${new URLSearchParams({ from, to })}`,
+  policy: () => data(api.get('/compliance/policy')),
+  savePolicy: body => data(api.put('/compliance/policy', body)),
+  retentionPreview: () => data(api.get('/compliance/retention/preview')),
+  runRetention: () => data(api.post('/compliance/retention/run', { confirm: true })),
+};
+
 
 export const reports = {
   list: () => data(api.get('/reports')),

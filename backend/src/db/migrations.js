@@ -115,6 +115,91 @@ export const MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS idx_priority_decisions_lead ON lead_priority_decisions(lead_id, created_at);`);
     },
   },
+  {
+    id: '2026-12-08-06-compliance',
+    up(db) {
+      // Phase 8: Compliance Centre. One suppression list for every call path, consent records, compliance
+      // reviews of ARIA calls, acknowledged alerts, recording retention, and the policy settings.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS suppression_list (
+          phone          TEXT PRIMARY KEY,
+          source         TEXT NOT NULL,
+          reason         TEXT,
+          lead_id        TEXT REFERENCES leads(id) ON DELETE SET NULL,
+          branch_id      TEXT REFERENCES branches(id) ON DELETE SET NULL,
+          added_by       TEXT REFERENCES users(id) ON DELETE SET NULL,
+          created_at     TEXT NOT NULL,
+          removed_at     TEXT,
+          removed_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+          removal_reason TEXT
+        );
+        -- A lead marked Do Not Call (by hand, by a disposition or by ARIA) puts its number on the list.
+        -- Reopening the lead later does not take the number off: only a Super Admin can, with a reason.
+        CREATE TRIGGER IF NOT EXISTS trg_leads_dnd_insert AFTER INSERT ON leads WHEN NEW.status = 'dnd' AND NEW.phone IS NOT NULL
+        BEGIN
+          INSERT INTO suppression_list (phone, source, reason, lead_id, branch_id, created_at)
+          VALUES (NEW.phone, 'lead_dnd', 'Lead marked Do Not Call', NEW.id, NEW.branch_id, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+          ON CONFLICT(phone) DO UPDATE SET removed_at = NULL, removed_by = NULL, removal_reason = NULL,
+            source = excluded.source, reason = excluded.reason, lead_id = excluded.lead_id, branch_id = excluded.branch_id
+          WHERE suppression_list.removed_at IS NOT NULL;
+        END;
+        CREATE TRIGGER IF NOT EXISTS trg_leads_dnd_update AFTER UPDATE OF status, phone ON leads WHEN NEW.status = 'dnd' AND NEW.phone IS NOT NULL
+        BEGIN
+          INSERT INTO suppression_list (phone, source, reason, lead_id, branch_id, created_at)
+          VALUES (NEW.phone, 'lead_dnd', 'Lead marked Do Not Call', NEW.id, NEW.branch_id, strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+          ON CONFLICT(phone) DO UPDATE SET removed_at = NULL, removed_by = NULL, removal_reason = NULL,
+            source = excluded.source, reason = excluded.reason, lead_id = excluded.lead_id, branch_id = excluded.branch_id
+          WHERE suppression_list.removed_at IS NOT NULL;
+        END;
+        INSERT OR IGNORE INTO suppression_list (phone, source, reason, lead_id, branch_id, created_at)
+          SELECT phone, 'lead_dnd', 'Lead marked Do Not Call', id, branch_id, COALESCE(updated_at, created_at) FROM leads WHERE status = 'dnd' AND phone IS NOT NULL;
+
+        CREATE TABLE IF NOT EXISTS consents (
+          id            TEXT PRIMARY KEY,
+          phone         TEXT NOT NULL,
+          lead_id       TEXT REFERENCES leads(id) ON DELETE SET NULL,
+          branch_id     TEXT REFERENCES branches(id) ON DELETE SET NULL,
+          purpose       TEXT NOT NULL CHECK (purpose IN ('calls','recording','marketing')),
+          status        TEXT NOT NULL CHECK (status IN ('granted','withdrawn')),
+          source        TEXT NOT NULL,
+          evidence      TEXT,
+          captured_at   TEXT NOT NULL,
+          recorded_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+          created_at    TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_consents_phone ON consents(phone, purpose, captured_at);
+
+        CREATE TABLE IF NOT EXISTS compliance_reviews (
+          call_id      TEXT PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
+          outcome      TEXT NOT NULL CHECK (outcome IN ('ok','action_needed')),
+          note         TEXT,
+          reviewed_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+          reviewed_at  TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS compliance_alert_acks (
+          alert_key  TEXT PRIMARY KEY,
+          note       TEXT,
+          acked_by   TEXT REFERENCES users(id) ON DELETE SET NULL,
+          acked_at   TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS compliance_settings (
+          id          TEXT PRIMARY KEY,
+          data        TEXT NOT NULL,
+          updated_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+          updated_at  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_audit_action_time ON audit_events(action, created_at);`);
+      addColumn(db, 'call_recordings', 'purged_at', 'TEXT');
+      // ARIA's own Do Not Call records (kept in app_records by the AI engine) join the central list.
+      const hasRecords = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_records'").get();
+      if (hasRecords) {
+        for (const r of db.prepare("SELECT data FROM app_records WHERE kind = 'dnd'").all()) {
+          let d; try { d = JSON.parse(r.data); } catch { continue; }
+          if (d?.phone) db.prepare(`INSERT OR IGNORE INTO suppression_list (phone, source, reason, created_at) VALUES (?, 'aria', 'Customer asked ARIA not to call again', ?)`).run(d.phone, d.createdAt || new Date().toISOString());
+        }
+      }
+    },
+  },
 ];
 
 export function runMigrations(db) {

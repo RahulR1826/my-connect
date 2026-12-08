@@ -13,6 +13,7 @@ import {
 } from '../ui';
 import { AssignModal } from './Leads';
 import { LeadSuggestion } from '../LeadSuggestion';
+import { LeadCompliance } from '../LeadCompliance';
 import CallButton from '../softphone/CallButton';
 import { useSoftphone } from '../softphone/SoftphoneContext';
 
@@ -138,6 +139,8 @@ export default function LeadDetail() {
               </ul>
             )}
           </Panel>
+
+          <LeadCompliance lead={lead} onChanged={reload} />
 
           <Panel title="Calls" flush description="Call recordings are available to administrators only.">
             {calls.length === 0 ? <Empty title="No calls yet" /> : (

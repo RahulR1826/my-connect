@@ -17,6 +17,7 @@ import Account from './mc/pages/Account';
 import Calls from './mc/pages/Calls';
 import Reports from './mc/pages/Reports';
 import Quality from './mc/pages/Quality';
+import Compliance from './mc/pages/Compliance';
 import CustomerPhone from './mc/pages/CustomerPhone';
 import Landing from './mc/pages/Landing';
 
@@ -52,6 +53,7 @@ export default function App() {
               <Route path="/people" element={<Only roles={MANAGERS}><People /></Only>} />
               <Route path="/branches" element={<Only roles={['super_admin']}><Branches /></Only>} />
               <Route path="/telephony" element={<Only roles={['super_admin']}><Telephony /></Only>} />
+              <Route path="/compliance" element={<Only roles={ADMINS}><Compliance /></Only>} />
               <Route path="/audit" element={<Only roles={ADMINS}><Audit /></Only>} />
               <Route path="/account" element={<Account />} />
               <Route path="/ai/campaigns" element={<Only roles={['super_admin']} legacy><Campaign /></Only>} />
