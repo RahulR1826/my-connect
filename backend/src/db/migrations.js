@@ -92,6 +92,29 @@ export const MIGRATIONS = [
         CREATE INDEX IF NOT EXISTS idx_qa_changes_call ON qa_score_changes(call_id, created_at);`);
     },
   },
+  {
+    id: '2026-12-08-05-lead-intelligence',
+    up(db) {
+      // Phase 7: every accept / override of a lead priority suggestion, so suggestions can be measured.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS lead_priority_decisions (
+          id             TEXT PRIMARY KEY,
+          lead_id        TEXT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+          branch_id      TEXT NOT NULL REFERENCES branches(id),
+          recommended    TEXT NOT NULL,
+          previous       TEXT,
+          chosen         TEXT NOT NULL,
+          decision       TEXT NOT NULL CHECK (decision IN ('accept','override')),
+          score          INTEGER,
+          reasons        TEXT,
+          reason         TEXT,
+          rules_version  TEXT,
+          decided_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+          created_at     TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_priority_decisions_lead ON lead_priority_decisions(lead_id, created_at);`);
+    },
+  },
 ];
 
 export function runMigrations(db) {

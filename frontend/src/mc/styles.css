@@ -1038,3 +1038,25 @@ form .mc-handset-call { width: 100%; height: 48px; border-radius: 12px; font-wei
 .mc-root .mc-checkbar i { display: block; height: 100%; background: var(--line); border-radius: 0 4px 4px 0; }
 .mc-root .mc-checkbar i.is-warn { background: var(--danger); }
 @media (prefers-reduced-motion: no-preference) { .mc-root .mc-checkbar i { transition: width .4s var(--ease); } }
+
+/* ── Phase 7: priority suggestions and workload preview ─────────────────── */
+.mc-root .mc-suggest { display: flex; flex-direction: column; gap: 10px; }
+.mc-root .mc-suggest-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--ink-2); }
+.mc-root .mc-suggest-head .mc-muted { margin-left: auto; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.mc-root .mc-suggest-action { display: flex; gap: 8px; align-items: flex-start; margin: 0; font-size: 14px; font-weight: 500; color: var(--ink); }
+.mc-root .mc-suggest-action svg { flex: 0 0 auto; margin-top: 2px; color: var(--line-strong); }
+.mc-root .mc-suggest-reasons { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--ink-2); }
+.mc-root .mc-suggest-reasons li { display: grid; grid-template-columns: 34px 1fr; gap: 6px; }
+.mc-root .mc-suggest-reasons b { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+.mc-root .mc-suggest-reasons b.is-up { color: var(--line-strong); }
+.mc-root .mc-suggest-reasons b.is-down { color: var(--danger); }
+.mc-root .mc-suggest-foot { margin: 0; font-size: 11.5px; color: var(--muted); }
+.mc-root .mc-urgency { font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: 99px; background: #eef1f6; color: var(--ink-2); white-space: nowrap; }
+.mc-root .mc-urgency.is-now { background: var(--danger-wash); color: var(--danger); }
+.mc-root .mc-urgency.is-today { background: var(--warn-wash); color: var(--warn); }
+.mc-root .mc-suggest-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 60vh; overflow: auto; }
+.mc-root .mc-suggest-list li { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 10px 2px; border-top: 1px solid var(--rule-soft); }
+.mc-root .mc-suggest-list li small { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; }
+.mc-root .mc-plan-list { list-style: none; margin: 12px 0; padding: 0; max-height: 34vh; overflow: auto; display: flex; flex-direction: column; font-size: 13px; }
+.mc-root .mc-plan-list li { display: flex; flex-direction: column; gap: 2px; padding: 7px 2px; border-top: 1px solid var(--rule-soft); }
+.mc-root .mc-plan-list li > span:last-child { color: var(--ink-2); }

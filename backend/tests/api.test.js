@@ -7,7 +7,9 @@ import axios from 'axios';
 
 // No .env, real credentials, production database, provider spending or phone calls.
 process.env.DATABASE_PATH=path.join(mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'voiceiq-test-')),'test.db');
-process.env.FIREBASE_ENABLED='false';process.env.LLM_API_KEY='';process.env.ELEVEN_API_KEY='';
+process.env.FIREBASE_ENABLED='false';
+// These legacy campaign tests run at any hour; the 9 am to 9 pm default window has its own tests (campaign-crm).
+process.env.ARIA_CALLING_START='00:00';process.env.ARIA_CALLING_END='23:59';process.env.LLM_API_KEY='';process.env.ELEVEN_API_KEY='';
 process.env.TWILIO_ACCOUNT_SID='';process.env.TWILIO_AUTH_TOKEN='';process.env.TWILIO_PHONE_NUMBER='';process.env.ARI_URL='';
 const {bootstrap}=await import('../src/app.js');
 const {config}=await import('../src/config/env.js');

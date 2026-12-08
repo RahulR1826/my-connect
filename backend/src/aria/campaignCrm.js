@@ -20,7 +20,13 @@ const TZ = { 'IST (UTC+5:30)': 'Asia/Kolkata', 'EST (UTC-5)': 'America/New_York'
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 // ── Campaign policy ────────────────────────────────────────────────────────────────────────────────────────
-export const DEFAULT_POLICY = { callingStart: '09:00', callingEnd: '21:00', maxAttempts: 2, retryDelayMin: 60 };
+// Organisation default calling window: 09:00 to 21:00 unless ARIA_CALLING_START / ARIA_CALLING_END set another valid one.
+const envHHMM = (v, fallback) => (HHMM.test(String(v || '')) ? String(v) : fallback);
+const defaultStart = envHHMM(process.env.ARIA_CALLING_START, '09:00');
+const defaultEnd = envHHMM(process.env.ARIA_CALLING_END, '21:00');
+export const DEFAULT_POLICY = defaultStart < defaultEnd
+  ? { callingStart: defaultStart, callingEnd: defaultEnd, maxAttempts: 2, retryDelayMin: 60 }
+  : { callingStart: '09:00', callingEnd: '21:00', maxAttempts: 2, retryDelayMin: 60 };
 
 /** Validates and normalises the policy fields of a campaign create/update body. Throws 400 on bad input. */
 export function cleanPolicy(data = {}) {

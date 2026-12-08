@@ -6,6 +6,7 @@ import * as leads from '../repositories/leadRepository.js';
 import * as followUps from '../repositories/followUpRepository.js';
 import { MAX_IMPORT_BYTES, parseLeadFile } from '../services/leadImportService.js';
 import { audit } from '../services/auditService.js';
+import { decidePriority, decisionStats, recommendLead, recommendMany } from '../ai/leadIntelligence.js';
 import { handle, httpError } from '../utils/httpError.js';
 import { email, idList, isoDate, money, onlyKeys, oneOf, pagination, phone, text } from '../utils/validate.js';
 
@@ -13,7 +14,7 @@ const router = Router();
 const ADMINS = ['super_admin', 'branch_admin'];
 const MANAGERS = [...ADMINS, 'team_leader'];
 const PRIORITIES = ['hot', 'warm', 'cold'];
-const STRATEGIES = ['round_robin', 'least_loaded'];
+const STRATEGIES = ['round_robin', 'least_loaded', 'workload'];
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_IMPORT_BYTES, files: 1 } });
 
 // ── Leads ────────────────────────────────────────────────────────────────────
@@ -32,6 +33,46 @@ router.get('/leads', handle((req, res) => {
     sort: oneOf(q.sort, 'sort', ['recent', 'name', 'priority', 'follow_up', 'created']),
   }, { pageSize, offset });
   res.json({ ...result, page, pageSize });
+}));
+
+// ── Phase 7: explainable priority suggestions ────────────────────────────────
+const recView = (lead, rec) => ({
+  leadId: lead.id, leadName: lead.name, company: lead.company || null, current: lead.priority, assigneeName: lead.assignee_name || null, ...rec,
+});
+
+/** Open leads whose suggested priority differs from the one set, highest score first. */
+router.get('/leads/recommendations', handle((req, res) => {
+  const limit = Math.min(300, Math.max(1, Number(req.query.limit) || 300));
+  const all = recommendMany(leads.openLeadsInScope(req.scope, { limit, branchId: text(req.query.branchId, 'branchId', { max: 64 }) }));
+  const changes = all.filter(x => x.rec.priority !== x.lead.priority).map(x => recView(x.lead, x.rec)).sort((a, b) => b.score - a.score);
+  res.json({ checked: all.length, suggestions: changes.slice(0, 50), total: changes.length, now: all.filter(x => x.rec.urgency === 'now').length });
+}));
+
+/** How suggestions were used in the last 90 days, and how each suggested band turned out. */
+router.get('/leads/recommendations/stats', requireRole(...MANAGERS), handle((req, res) => {
+  const w = leads.leadScopeSql(req.scope);
+  res.json(decisionStats(w.sql, w.params));
+}));
+
+router.get('/leads/:id/recommendation', handle((req, res) => {
+  const lead = leads.findVisibleLead(req.scope, req.params.id);
+  res.json(recView(lead, recommendLead(lead)));
+}));
+
+router.post('/leads/:id/recommendation', handle((req, res) => {
+  const lead = leads.findVisibleLead(req.scope, req.params.id);
+  const b = req.body || {};
+  onlyKeys(b, ['decision', 'priority', 'reason'], 'Priority decision');
+  const decision = oneOf(b.decision, 'Decision', ['accept', 'override'], { required: true });
+  const result = decidePriority(req.user, lead, {
+    decision,
+    priority: decision === 'override' ? oneOf(b.priority, 'Priority', PRIORITIES, { required: true }) : undefined,
+    reason: text(b.reason, 'Reason', { max: 300 }),
+  });
+  audit(req, result.decision === 'accept' ? 'lead.priority_suggestion_accepted' : 'lead.priority_suggestion_overridden', {
+    entity: 'lead', entityId: lead.id, branchId: lead.branch_id, detail: { recommended: result.recommended, previous: result.previous, chosen: result.priority },
+  });
+  res.json({ ...result, recommendation: recView({ ...lead, priority: result.priority }, recommendLead({ ...lead, priority: result.priority })) });
 }));
 
 router.get('/leads/:id', handle((req, res) => res.json(leads.getLeadDetail(req.scope, req.params.id))));
@@ -91,7 +132,8 @@ router.post('/leads/assign', requireRole(...MANAGERS), handle((req, res) => {
 
 router.post('/leads/distribute', requireRole(...MANAGERS), handle((req, res) => {
   const b = req.body || {};
-  onlyKeys(b, ['branchId', 'leadIds', 'strategy', 'teamId', 'employeeIds', 'limit'], 'Distribution');
+  onlyKeys(b, ['branchId', 'leadIds', 'strategy', 'teamId', 'employeeIds', 'limit', 'maxOpenLeads', 'maxExtraPerRun', 'preferContinuity', 'dryRun'], 'Distribution');
+  if (b.dryRun === true && b.strategy !== 'workload') throw httpError(400, 'A preview is only available for workload-aware distribution');
   const result = leads.distributeLeads(req.scope, {
     branchId: text(b.branchId, 'Branch', { max: 64 }),
     leadIds: b.leadIds !== undefined ? idList(b.leadIds, 'leadIds') : undefined,
@@ -99,8 +141,11 @@ router.post('/leads/distribute', requireRole(...MANAGERS), handle((req, res) => 
     teamId: text(b.teamId, 'Team', { max: 64 }),
     strategy: oneOf(b.strategy, 'Strategy', STRATEGIES, { fallback: 'round_robin' }),
     limit: b.limit !== undefined ? Math.min(5000, Math.max(1, Number(b.limit) || 0)) : undefined,
+    fairness: { maxOpenLeads: b.maxOpenLeads, maxExtraPerRun: b.maxExtraPerRun, preferContinuity: b.preferContinuity },
+    dryRun: b.dryRun === true,
   });
-  audit(req, 'lead.distributed', { entity: 'lead', detail: { count: result.distributed, strategy: result.strategy } });
+  if (result.dryRun) return res.json(result);
+  audit(req, 'lead.distributed', { entity: 'lead', detail: { count: result.distributed, strategy: result.strategy, balance: result.balance, unplaced: result.unplaced?.length, conflicts: result.conflicts?.length } });
   res.json(result);
 }));
 

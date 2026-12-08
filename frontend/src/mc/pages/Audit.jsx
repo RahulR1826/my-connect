@@ -11,13 +11,18 @@ const ACTION_LABEL = {
   'telephony.config_updated': 'Changed central telephony', 'lead.created': 'Added a lead', 'lead.imported': 'Imported leads',
   'lead.assigned': 'Assigned leads', 'lead.distributed': 'Distributed leads', 'recording.played': 'Played a call recording',
   'recording.denied': 'Was refused a call recording', 'system.demo_seeded': 'Demo organisation created',
+  'qa.score_overridden': 'Changed a call quality score', 'qa.score_confirmed': 'Confirmed a call quality score',
+  'lead.priority_suggestion_accepted': 'Accepted a priority suggestion', 'lead.priority_suggestion_overridden': 'Kept a priority against the suggestion',
+  'transcript.viewed': 'Read a call transcript', 'call.reanalysed': 'Ran the AI review again',
 };
 
 function describe(e) {
   const d = e.detail && typeof e.detail === 'object' ? e.detail : {};
   if (e.action === 'lead.imported') return `${d.imported} imported from ${d.file}${d.errors || d.duplicates ? `, ${(d.errors || 0) + (d.duplicates || 0)} skipped` : ''}`;
   if (e.action === 'lead.assigned') return `${d.count} lead${d.count === 1 ? '' : 's'}`;
-  if (e.action === 'lead.distributed') return `${d.count} leads, ${String(d.strategy || '').replace('_', '-')}`;
+  if (e.action === 'lead.distributed') return `${d.count} leads, ${String(d.strategy || '').replace('_', '-')}${d.balance ? `, open leads per person ${d.balance.before.min}-${d.balance.before.max} to ${d.balance.after.min}-${d.balance.after.max}` : ''}`;
+  if (e.action === 'qa.score_overridden') return `${d.oldScore} to ${d.newScore}`;
+  if (e.action.startsWith('lead.priority_suggestion')) return `suggested ${d.recommended}, set ${d.chosen}`;
   if (e.action === 'user.created') return `${ROLE_LABEL[d.role] || ''}, ext ${d.extension}`;
   if (e.action === 'telephony.config_updated') return `${d.provider}: ${d.incomingNumber} in, ${d.outgoingNumber} out`;
   if (e.action === 'auth.login_failed') return d.email;

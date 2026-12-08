@@ -55,6 +55,11 @@ export const crm = {
   addNote: (id, notes) => data(api.post(`/leads/${id}/notes`, { notes })),
   assign: (leadIds, assigneeId) => data(api.post('/leads/assign', { leadIds, assigneeId })),
   distribute: body => data(api.post('/leads/distribute', body)),
+  /** Phase 7: explainable priority suggestions. */
+  recommendation: id => data(api.get(`/leads/${id}/recommendation`)),
+  decidePriority: (id, body) => data(api.post(`/leads/${id}/recommendation`, body)),
+  recommendations: params => data(api.get('/leads/recommendations', { params })),
+  recommendationStats: () => data(api.get('/leads/recommendations/stats')),
   importLeads: (form, onUploadProgress) => data(api.post('/leads/import', form, { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 120000, onUploadProgress })),
   followUps: params => data(api.get('/follow-ups', { params })),
   createFollowUp: body => data(api.post('/follow-ups', body)),

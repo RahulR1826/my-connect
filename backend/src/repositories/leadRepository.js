@@ -2,6 +2,7 @@
 import { getDb, newId, nowIso, tx } from '../db/index.js';
 import { canAccessBranch, scopeWhere } from '../auth/scope.js';
 import { httpError, notFound } from '../utils/httpError.js';
+import { cleanFairness, planWorkload } from '../services/workloadPlanner.js';
 
 export const LEAD_STATUSES = ['new', 'contacted', 'interested', 'follow_up', 'converted', 'lost', 'dnd'];
 export const OPEN_STATUSES = ['new', 'contacted', 'interested', 'follow_up'];
@@ -61,6 +62,15 @@ function resolveBranch(scope, requested) {
 }
 
 // ── Queries ──────────────────────────────────────────────────────────────────
+/** Open leads the viewer can see, most recently active first (for priority suggestions). */
+export function openLeadsInScope(scope, { limit = 300, branchId } = {}) {
+  const w = scopeWhere(scope, LEAD_COLS);
+  const extra = branchId ? ' AND l.branch_id = ?' : '';
+  return getDb().prepare(`${SELECT} WHERE ${w.sql} AND l.status IN ('new','contacted','interested','follow_up')${extra} ORDER BY l.updated_at DESC LIMIT ?`)
+    .all(...w.params, ...(branchId ? [branchId] : []), limit);
+}
+export const leadScopeSql = scope => scopeWhere(scope, LEAD_COLS);
+
 export function listLeads(scope, f = {}, { pageSize = 25, offset = 0 } = {}) {
   const w = scopeWhere(scope, LEAD_COLS);
   const where = [w.sql], params = [...w.params];
@@ -216,7 +226,7 @@ export function assignLeads(scope, leadIds, assigneeId) {
  * strategy 'round_robin' — deal leads in turn, starting with whoever holds the fewest open leads.
  * strategy 'least_loaded' — each lead goes to whoever currently holds the fewest open leads.
  */
-export function distributeLeads(scope, { branchId: requestedBranch, leadIds, strategy = 'round_robin', teamId, employeeIds, limit }) {
+export function distributeLeads(scope, { branchId: requestedBranch, leadIds, strategy = 'round_robin', teamId, employeeIds, limit, fairness, dryRun = false }) {
   return tx(() => {
     const db = getDb();
     const branchId = resolveBranch(scope, requestedBranch);
@@ -242,7 +252,8 @@ export function distributeLeads(scope, { branchId: requestedBranch, leadIds, str
       leads = db.prepare(`${SELECT} WHERE ${w.sql} AND l.branch_id = ? AND l.assigned_to IS NULL AND l.status IN ('new','contacted','interested','follow_up')
         ORDER BY CASE l.priority WHEN 'hot' THEN 0 WHEN 'warm' THEN 1 ELSE 2 END, l.created_at LIMIT ?`).all(...w.params, branchId, limit || 5000);
     }
-    if (!leads.length) return { distributed: 0, perEmployee: [] };
+    if (!leads.length) return { distributed: 0, perEmployee: [], strategy, dryRun };
+    if (strategy === 'workload') return distributeByWorkload(db, scope, branchId, pool, leads, cleanFairness(fairness), dryRun);
 
     const load = new Map(pool.map(u => [u.id, db.prepare(`SELECT COUNT(*) AS n FROM leads WHERE assigned_to = ? AND status IN ('new','contacted','interested','follow_up')`).get(u.id).n]));
     const byLoad = () => [...pool].sort((a, b) => load.get(a.id) - load.get(b.id) || Number(a.extension) - Number(b.extension));
@@ -263,6 +274,37 @@ export function distributeLeads(scope, { branchId: requestedBranch, leadIds, str
     const perEmployee = pool.map(u => ({ employeeId: u.id, name: u.name, extension: u.extension, assigned: tally.get(u.id), openLeads: load.get(u.id) }));
     return { distributed: perEmployee.reduce((s, p) => s + p.assigned, 0), strategy, perEmployee };
   });
+}
+
+/**
+ * Phase 7 'workload' strategy: each lead goes to the person with the lowest workload penalty, within fairness
+ * limits, with the reasons kept. dryRun returns the plan without assigning anything (a preview for admins).
+ * Writes are conditional on the lead's owner not having changed since it was read, so two managers
+ * distributing at once can never both assign the same lead.
+ */
+function distributeByWorkload(db, scope, branchId, pool, leads, fairness, dryRun) {
+  const p = planWorkload(db, pool, leads, fairness);
+  const assignments = p.plan.map(x => ({
+    leadId: x.lead.id, leadName: x.lead.name, priority: x.lead.priority, previousOwner: x.lead.assignee_name || null,
+    employeeId: x.agent.id, name: x.agent.name, extension: x.agent.extension, reasons: x.reasons, runnerUp: x.runnerUp,
+  }));
+  const perEmployee = pool.map(u => ({ employeeId: u.id, name: u.name, extension: u.extension, assigned: p.tally.get(u.id), openLeads: p.load.get(u.id).openLeads, overdue: p.load.get(u.id).overdue, status: p.load.get(u.id).status }));
+  const unplaced = p.unplaced.map(x => ({ leadId: x.lead.id, leadName: x.lead.name, reason: x.reason }));
+  const base = { strategy: 'workload', fairness, perEmployee, unplaced, balance: { before: p.before, after: p.after } };
+  if (dryRun) return { ...base, dryRun: true, distributed: 0, planned: assignments.length, assignments };
+
+  const now = nowIso();
+  const upd = db.prepare('UPDATE leads SET assigned_to = ?, team_id = ?, updated_at = ? WHERE id = ? AND assigned_to IS ?');
+  const done = []; const conflicts = [];
+  for (const a of p.plan) {
+    if (a.lead.assigned_to === a.agent.id) continue;
+    const r = upd.run(a.agent.id, a.agent.team_id, now, a.lead.id, a.lead.assigned_to ?? null);
+    if (!r.changes) { conflicts.push({ leadId: a.lead.id, leadName: a.lead.name, reason: 'Someone else assigned it first' }); continue; }
+    db.prepare(`UPDATE follow_ups SET employee_id = ?, team_id = ? WHERE lead_id = ? AND status = 'pending'`).run(a.agent.id, a.agent.team_id, a.lead.id);
+    addInteraction(db, { leadId: a.lead.id, branchId, employeeId: scope.userId, type: 'assignment', notes: `Auto-assigned to ${a.agent.name} (ext ${a.agent.extension}) by workload: ${a.reasons.join(', ')}` });
+    done.push(assignments.find(x => x.leadId === a.lead.id));
+  }
+  return { ...base, dryRun: false, distributed: done.length, assignments: done, conflicts };
 }
 
 /** Import parsed rows into a branch, skipping phones that already exist there. */

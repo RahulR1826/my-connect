@@ -12,6 +12,7 @@ import {
   Badge, Button, Empty, ErrorNote, Ext, Field, FormModal, Loading, Panel, PriorityBadge, StatusBadge, useLoad, useToast,
 } from '../ui';
 import { AssignModal } from './Leads';
+import { LeadSuggestion } from '../LeadSuggestion';
 import CallButton from '../softphone/CallButton';
 import { useSoftphone } from '../softphone/SoftphoneContext';
 
@@ -99,6 +100,7 @@ export default function LeadDetail() {
         </div>
 
         <div className="mc-stack" style={{ gap: 20 }}>
+          <LeadSuggestion lead={lead} onChanged={reload} />
           <Panel title="Lead">
             <div className="mc-stack" style={{ gap: 12 }}>
               <Field label="Status">

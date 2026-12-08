@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { FileUp, Plus, Search, Shuffle, UserPlus } from 'lucide-react';
+import { FileUp, Lightbulb, Plus, Search, Shuffle, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { crm, org } from '../api';
 import CallButton from '../softphone/CallButton';
+import { PrioritySuggestionsModal } from '../LeadSuggestion';
 import { LEAD_STATUSES, STATUS_LABEL, dueLabel, phone, relative } from '../format';
 import {
-  Button, Empty, ErrorNote, Ext, Field, FormModal, Loading, PageHeader, Pager, Panel, PriorityBadge, StatusBadge,
+  Button, Empty, ErrorNote, Ext, Field, FormModal, Loading, Modal, PageHeader, Pager, Panel, PriorityBadge, StatusBadge,
   useDebounced, useLoad, useToast,
 } from '../ui';
 
@@ -63,6 +64,7 @@ export default function Leads() {
         description={user.role === 'employee' ? 'Customers assigned to you.' : user.role === 'team_leader' ? 'Leads owned by your team.' : user.role === 'super_admin' ? 'The central customer database across all branches.' : `The customer database for ${user.branch?.name}.`}
         actions={<>
           {isAdmin && <Link to="/leads/import" className="mc-btn"><FileUp size={16} />Import from Excel or CSV</Link>}
+          <Button onClick={() => setModal({ type: 'suggestions' })}><Lightbulb size={16} />Priority suggestions</Button>
           {isManager && <Button onClick={() => setModal({ type: 'distribute' })}><Shuffle size={16} />Distribute unassigned</Button>}
           <Button variant="primary" onClick={() => setModal({ type: 'create' })}><Plus size={16} />Add lead</Button>
         </>}
@@ -156,6 +158,7 @@ export default function Leads() {
 
       {modal?.type === 'create' && <CreateLeadModal user={user} assignees={assignees} branches={branches.data?.branches || []} onClose={() => setModal(null)} onDone={lead => { setModal(null); toast(`Lead ${lead.name} added`); navigate(`/leads/${lead.id}`); }} />}
       {modal?.type === 'assign' && <AssignModal ids={modal.ids} assignees={assignees} canUnassign={isAdmin} onClose={() => setModal(null)} onDone={r => { setModal(null); toast(r.assignee ? `${r.assigned} lead${r.assigned === 1 ? '' : 's'} assigned to ${r.assignee.name}` : `${r.assigned} lead${r.assigned === 1 ? '' : 's'} unassigned`); setSelected(new Set()); reload(); }} />}
+      {modal?.type === 'suggestions' && <PrioritySuggestionsModal onClose={() => setModal(null)} onChanged={reload} />}
       {modal?.type === 'distribute' && <DistributeModal ids={modal.ids} user={user} assignees={assignees} branches={branches.data?.branches || []} onClose={() => setModal(null)} onDone={r => { setModal(null); toast(r.distributed ? `${r.distributed} leads distributed across ${r.perEmployee.filter(p => p.assigned).length} people` : 'There were no unassigned leads to distribute'); setSelected(new Set()); reload(); }} />}
     </>
   );
@@ -216,28 +219,46 @@ export function AssignModal({ ids, assignees, canUnassign, onClose, onDone, curr
 
 function DistributeModal({ ids, user, assignees, branches, onClose, onDone }) {
   const teams = useLoad(() => org.teams(), []);
-  const [strategy, setStrategy] = useState('round_robin');
+  const [strategy, setStrategy] = useState('workload');
   const [teamId, setTeamId] = useState('');
   const [branchId, setBranchId] = useState('');
+  const [fair, setFair] = useState({ maxOpenLeads: 60, maxExtraPerRun: 2, preferContinuity: true });
+  const [preview, setPreview] = useState(null);
   const branchTeams = (teams.data?.teams || []).filter(t => user.role !== 'super_admin' || t.branchId === branchId);
   const poolSize = assignees.filter(a => a.role === 'employee' && (!teamId || a.teamId === teamId) && (user.role !== 'super_admin' || a.branchId === branchId) && (user.role !== 'team_leader' || a.teamId === user.teamId)).length;
+  const body = () => {
+    const b = { strategy };
+    if (ids) b.leadIds = ids;
+    if (teamId) b.teamId = teamId;
+    if (user.role === 'super_admin') b.branchId = branchId;
+    if (strategy === 'workload') Object.assign(b, { maxOpenLeads: Number(fair.maxOpenLeads), maxExtraPerRun: Number(fair.maxExtraPerRun), preferContinuity: fair.preferContinuity });
+    return b;
+  };
+  if (preview) return <WorkloadPreview preview={preview} onBack={() => setPreview(null)} onClose={onClose} onApply={async () => onDone(await crm.distribute(body()))} />;
   return (
-    <FormModal title={ids ? `Distribute ${ids.length} selected leads` : 'Distribute unassigned leads'} submitLabel="Distribute" onClose={onClose}
+    <FormModal title={ids ? `Distribute ${ids.length} selected leads` : 'Distribute unassigned leads'} submitLabel={strategy === 'workload' ? 'Preview' : 'Distribute'} onClose={onClose}
       description={ids ? 'The selected leads are shared out among employees.' : 'Every open lead without an owner is shared out among employees, hot leads first.'}
       onSubmit={async () => {
-        const body = { strategy };
-        if (ids) body.leadIds = ids;
-        if (teamId) body.teamId = teamId;
-        if (user.role === 'super_admin') body.branchId = branchId;
-        onDone(await crm.distribute(body));
+        if (strategy === 'workload') setPreview(await crm.distribute({ ...body(), dryRun: true }));
+        else onDone(await crm.distribute(body()));
       }}>
       {user.role === 'super_admin' && (
         <Field label="Branch"><select className="mc-select" required value={branchId} onChange={e => { setBranchId(e.target.value); setTeamId(''); }}><option value="">Choose a branch</option>{branches.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}</select></Field>
       )}
       <div className="mc-choice">
         <label className={strategy === 'round_robin' ? 'is-on' : ''}><input type="radio" name="strategy" checked={strategy === 'round_robin'} onChange={() => setStrategy('round_robin')} /><div><strong>Round-robin</strong><small>Deal leads one at a time to each person in turn, starting with whoever has the fewest open leads.</small></div></label>
-        <label className={strategy === 'least_loaded' ? 'is-on' : ''}><input type="radio" name="strategy" checked={strategy === 'least_loaded'} onChange={() => setStrategy('least_loaded')} /><div><strong>Balance workload</strong><small>Each lead goes to whoever currently has the fewest open leads, evening out uneven queues.</small></div></label>
+        <label className={strategy === 'least_loaded' ? 'is-on' : ''}><input type="radio" name="strategy" checked={strategy === 'least_loaded'} onChange={() => setStrategy('least_loaded')} /><div><strong>Fewest open leads</strong><small>Each lead goes to whoever currently has the fewest open leads, evening out uneven queues.</small></div></label>
+        <label className={strategy === 'workload' ? 'is-on' : ''}><input type="radio" name="strategy" checked={strategy === 'workload'} onChange={() => setStrategy('workload')} /><div><strong>Workload-aware</strong><small>Also weighs overdue follow-ups, who is working now, hot leads already held and who has spoken to the customer before. You see the plan and the reasons before anything is assigned.</small></div></label>
       </div>
+      {strategy === 'workload' && (
+        <div className="mc-stack" style={{ gap: 10 }}>
+          <div className="mc-grid-2">
+            <Field label="Most open leads per person" hint="Nobody above this gets more."><input className="mc-input" type="number" min="1" max="1000" required value={fair.maxOpenLeads} onChange={e => setFair(f => ({ ...f, maxOpenLeads: e.target.value }))} /></Field>
+            <Field label="Extra above an even share" hint="How uneven one batch may be."><input className="mc-input" type="number" min="0" max="50" required value={fair.maxExtraPerRun} onChange={e => setFair(f => ({ ...f, maxExtraPerRun: e.target.value }))} /></Field>
+          </div>
+          <label className="mc-check"><input type="checkbox" checked={fair.preferContinuity} onChange={e => setFair(f => ({ ...f, preferContinuity: e.target.checked }))} />Prefer someone who has spoken to the customer before</label>
+        </div>
+      )}
       {user.role !== 'team_leader' && (
         <Field label="Share among" hint={`${poolSize} employee${poolSize === 1 ? '' : 's'} will receive leads.`}>
           <select className="mc-select" value={teamId} onChange={e => setTeamId(e.target.value)}>
@@ -248,5 +269,40 @@ function DistributeModal({ ids, user, assignees, branches, onClose, onDone }) {
       )}
       {user.role === 'team_leader' && <p className="mc-muted">Leads are shared among the {poolSize} employees in your team.</p>}
     </FormModal>
+  );
+}
+
+const STATUS_WORD = { available: 'Available', on_call: 'On a call', ringing: 'Ringing', wrap_up: 'Wrapping up', break: 'On a break', offline: 'Offline' };
+
+/** The workload-aware plan, with the reason for every assignment. Nothing is assigned until Apply. */
+function WorkloadPreview({ preview, onBack, onClose, onApply }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const b = preview.balance;
+  const apply = async () => { setBusy(true); setError(''); try { await onApply(); } catch (e) { setError(e.response?.data?.error || e.message); setBusy(false); } };
+  return (
+    <Modal wide title={`Plan: ${preview.planned} lead${preview.planned === 1 ? '' : 's'} to assign`} onClose={onClose}
+      description={`Each person holds between ${b.before.min} and ${b.before.max} open leads now, and between ${b.after.min} and ${b.after.max} after this plan. Nothing is assigned until you apply it.`}>
+      <ErrorNote error={error} />
+      <div className="mc-table-wrap">
+        <table className="mc-table">
+          <thead><tr><th>Person</th><th>Now</th><th className="num">Open leads</th><th className="num">Overdue follow-ups</th><th className="num">Gets</th></tr></thead>
+          <tbody>{preview.perEmployee.map(p => (
+            <tr key={p.employeeId}><td>{p.name} <Ext>{p.extension}</Ext></td><td className="mc-muted">{STATUS_WORD[p.status] || p.status}</td>
+              <td className="num">{p.openLeads - p.assigned}</td><td className="num">{p.overdue || <span className="mc-muted">0</span>}</td><td className="num"><b>{p.assigned}</b></td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+      <ul className="mc-plan-list" aria-label="Each assignment">
+        {preview.assignments.slice(0, 100).map(a => (
+          <li key={a.leadId}><span><b>{a.leadName}</b> <PriorityBadge priority={a.priority} /></span><span>to <b>{a.name}</b>: {a.reasons.join(', ')}</span></li>
+        ))}
+      </ul>
+      {preview.unplaced.length > 0 && <p className="mc-report-warn" role="status">{preview.unplaced.length} lead{preview.unplaced.length === 1 ? '' : 's'} stay unassigned: {preview.unplaced[0].reason}.</p>}
+      <div className="mc-row" style={{ justifyContent: 'flex-end' }}>
+        <Button onClick={onBack} disabled={busy}>Back</Button>
+        <Button variant="primary" loading={busy} disabled={!preview.planned} onClick={apply}>Assign {preview.planned} lead{preview.planned === 1 ? '' : 's'}</Button>
+      </div>
+    </Modal>
   );
 }
