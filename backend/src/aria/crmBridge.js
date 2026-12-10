@@ -14,6 +14,7 @@ import { getTelephonyConfig } from '../repositories/telephonyConfigRepository.js
 import { normalizeNumber } from '../services/twilioService.js';
 import { logger } from '../utils/logger.js';
 import { queueAriaReview } from '../ai/callIntelligence.js';
+import { syncLeadDnd } from '../compliance/suppression.js';
 
 const CLOSED = ['converted', 'lost', 'dnd'];
 const HANDOVER_MIN = 60;
@@ -36,27 +37,27 @@ export function dispositionForIntent(intent, { callbackDueAt } = {}) {
 }
 
 /** Branch for a lead ARIA met for the first time: ARIA_DEFAULT_BRANCH (code), else the oldest active branch. */
-function defaultBranch(db) {
+async function defaultBranch(db) {
   const code = String(process.env.ARIA_DEFAULT_BRANCH || '').trim();
-  return (code && db.prepare("SELECT * FROM branches WHERE code = ? AND status = 'active'").get(code))
-    || db.prepare("SELECT * FROM branches WHERE status = 'active' ORDER BY created_at, code LIMIT 1").get() || null;
+  return (code && (await db.prepare("SELECT * FROM branches WHERE code = ? AND status = 'active'").get(code)))
+    || (await db.prepare("SELECT * FROM branches WHERE status = 'active' ORDER BY created_at, code LIMIT 1").get()) || null;
 }
 
 /** The existing lead for this number (the one named, else the most recently active), or a new ai_campaign lead. */
-function resolveLead(db, { leadId, phone, name, company, branchId, inbound }) {
+async function resolveLead(db, { leadId, phone, name, company, branchId, inbound }) {
   if (leadId) {
-    const named = db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId);
+    const named = (await db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId));
     if (named && named.phone === phone) return { lead: named, created: false };
   }
-  const existing = db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(phone);
+  const existing = (await db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(phone));
   if (existing) return { lead: existing, created: false };
-  const branch = (branchId && db.prepare("SELECT * FROM branches WHERE id = ? AND status = 'active'").get(branchId)) || defaultBranch(db);
+  const branch = (branchId && (await db.prepare("SELECT * FROM branches WHERE id = ? AND status = 'active'").get(branchId))) || (await defaultBranch(db));
   if (!branch) return { lead: null, created: false };
   const id = newId(); const now = nowIso();
   const cleanName = name && name !== 'there' ? String(name).slice(0, 80) : `Caller ${phone}`;
-  db.prepare(`INSERT INTO leads (id, branch_id, name, phone, company, source, status, priority, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'new', 'warm', ?, ?)`).run(id, branch.id, cleanName, phone, company ? String(company).slice(0, 120) : null, inbound ? 'inbound_call' : 'ai_campaign', now, now);
-  return { lead: db.prepare('SELECT * FROM leads WHERE id = ?').get(id), created: true };
+  (await db.prepare(`INSERT INTO leads (id, branch_id, name, phone, company, source, status, priority, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'new', 'warm', ?, ?)`).run(id, branch.id, cleanName, phone, company ? String(company).slice(0, 120) : null, inbound ? 'inbound_call' : 'ai_campaign', now, now));
+  return { lead: (await db.prepare('SELECT * FROM leads WHERE id = ?').get(id)), created: true };
 }
 
 const sentimentOf = s => ({ Positive: 'positive', Negative: 'negative', Neutral: 'neutral' })[s] || null;
@@ -65,15 +66,15 @@ const sentimentOf = s => ({ Positive: 'positive', Negative: 'negative', Neutral:
  * Write one finished ARIA conversation into the CRM. Safe to call more than once for the same session.
  * Returns { callId, leadId, leadCreated, disposition, duplicate } or null when there is no usable phone number.
  */
-export function recordAriaCall(input) {
+export async function recordAriaCall(input) {
   const phone = normalizeNumber(input.customerPhone || '');
   if (!phone || !input.sessionId) return null;
   const provider = ['twilio', 'exotel', 'simulator'].includes(input.provider) ? input.provider : input.channel === 'phone' ? 'twilio' : 'simulator';
   const key = `aria:${input.sessionId}`;
   const db = getDb();
 
-  const result = tx(() => {
-    const prior = db.prepare('SELECT id, lead_id, disposition FROM calls WHERE provider = ? AND provider_call_id = ?').get(provider, key);
+  const result = (await tx(async () => {
+    const prior = (await db.prepare('SELECT id, lead_id, disposition FROM calls WHERE provider = ? AND provider_call_id = ?').get(provider, key));
     if (prior) return { callId: prior.id, leadId: prior.lead_id, leadCreated: false, disposition: prior.disposition, duplicate: true };
 
     const transcript = Array.isArray(input.transcript) ? input.transcript : [];
@@ -83,13 +84,13 @@ export function recordAriaCall(input) {
     const answered = status === 'completed';
 
     const inbound = input.direction === 'inbound';
-    const parent = input.parentCallId ? db.prepare('SELECT id, lead_id, branch_id FROM calls WHERE id = ?').get(input.parentCallId) : null;
-    const { lead, created } = resolveLead(db, { leadId: input.leadId || parent?.lead_id, phone, name: input.customerName, company: input.customerCompany, branchId: parent?.branch_id, inbound });
+    const parent = input.parentCallId ? (await db.prepare('SELECT id, lead_id, branch_id FROM calls WHERE id = ?').get(input.parentCallId)) : null;
+    const { lead, created } = (await resolveLead(db, { leadId: input.leadId || parent?.lead_id, phone, name: input.customerName, company: input.customerCompany, branchId: parent?.branch_id, inbound }));
     const disposition = answered
       ? (customerSpoke ? dispositionForIntent(input.intent, { callbackDueAt: input.callbackDueAt }) : null)
       : UNANSWERED_DISPOSITION[status] || null;
 
-    const cfg = getTelephonyConfig();
+    const cfg = (await getTelephonyConfig());
     const central = provider === 'twilio' ? (normalizeNumber(process.env.TWILIO_PHONE_NUMBER || '') || cfg?.outgoingNumber) : cfg?.outgoingNumber;
     const started = input.startedAt || nowIso();
     const duration = Math.max(0, Math.round(Number(input.durationSec) || 0));
@@ -97,7 +98,7 @@ export function recordAriaCall(input) {
     const summaryText = [summary.summary, summary.nextAction && `Next: ${summary.nextAction}`].filter(Boolean).join(' ').slice(0, 2000) || null;
     const id = newId();
 
-    db.prepare(`INSERT INTO calls (id, direction, mode, provider, provider_call_id, central_number_used, customer_phone, lead_id, branch_id, team_id,
+    (await db.prepare(`INSERT INTO calls (id, direction, mode, provider, provider_call_id, central_number_used, customer_phone, lead_id, branch_id, team_id,
         status, disposition_status, disposition, disposition_notes, duration_sec, ai_summary, ai_sentiment, ai_suggested_disposition,
         started_at, answered_at, ended_at, end_reason, ai_transcript, ai_campaign_id, ai_intent)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
@@ -107,64 +108,65 @@ export function recordAriaCall(input) {
       disposition ? `Set by ARIA from intent "${input.intent || 'Unknown'}"` : (answered ? 'ARIA could not determine the outcome. Review the transcript.' : null),
       duration, summaryText, sentimentOf(input.sentiment), disposition,
       started, answered ? (input.answeredAt || started) : null, input.endedAt || nowIso(),
-      `aria_${status}`, JSON.stringify(transcript.slice(-80)), input.campaignId || null, input.intent || null);
+      `aria_${status}`, JSON.stringify(transcript.slice(-80)), input.campaignId || null, input.intent || null));
     // Exotel records the AI call too; the existing worker downloads it and runs the same AI review as human calls.
     if (parent) {
-      db.prepare('UPDATE calls SET parent_call_id = ? WHERE id = ?').run(parent.id, id);
+      (await db.prepare('UPDATE calls SET parent_call_id = ? WHERE id = ?').run(parent.id, id));
       // The unanswered human call now belongs to the same lead (it may have been an unknown caller).
-      if (lead) db.prepare('UPDATE calls SET lead_id = COALESCE(lead_id, ?), branch_id = COALESCE(branch_id, ?) WHERE id = ?').run(lead.id, lead.branch_id, parent.id);
+      if (lead) (await db.prepare('UPDATE calls SET lead_id = COALESCE(lead_id, ?), branch_id = COALESCE(branch_id, ?) WHERE id = ?').run(lead.id, lead.branch_id, parent.id));
     }
     if (provider === 'exotel' && typeof input.recordingUrl === 'string' && /^https:\/\//.test(input.recordingUrl)) {
-      db.prepare(`UPDATE calls SET provider_recording_url = ?, recording_status = 'pending', recording_next_at = ? WHERE id = ?`).run(input.recordingUrl, nowIso(), id);
+      (await db.prepare(`UPDATE calls SET provider_recording_url = ?, recording_status = 'pending', recording_next_at = ? WHERE id = ?`).run(input.recordingUrl, nowIso(), id));
     }
 
     if (lead) {
       const now = nowIso();
       const nextStatus = disposition ? nextLeadStatus(lead.status, disposition) : (lead.status === 'new' && answered ? 'contacted' : lead.status);
-      db.prepare('UPDATE leads SET status = ?, last_call_at = ?, updated_at = ? WHERE id = ?').run(nextStatus, started, now, lead.id);
+      (await db.prepare('UPDATE leads SET status = ?, last_call_at = ?, updated_at = ? WHERE id = ?').run(nextStatus, started, now, lead.id));
+      (await syncLeadDnd(lead.id, db));
       const label = disposition ? dispositionByValue[disposition].label : answered ? 'Outcome unclear, needs review' : 'Not answered';
-      addInteraction(db, {
+      (await addInteraction(db, {
         leadId: lead.id, branchId: lead.branch_id, callId: id, type: 'ai_call', disposition,
         notes: `ARIA${input.campaignName ? ` (${String(input.campaignName).slice(0, 80)})` : ''}: ${label}.${summary.summary ? ` ${String(summary.summary).slice(0, 600)}` : ''}`,
         sentiment: sentimentOf(input.sentiment),
-      });
+      }));
       if (CLOSED.includes(nextStatus)) {
-        db.prepare(`UPDATE follow_ups SET status = 'canceled', outcome = ?, completed_at = ? WHERE lead_id = ? AND status = 'pending'`)
-          .run(`Lead closed by ARIA: ${label}`, now, lead.id);
+        (await db.prepare(`UPDATE follow_ups SET status = 'canceled', outcome = ?, completed_at = ? WHERE lead_id = ? AND status = 'pending'`)
+          .run(`Lead closed by ARIA: ${label}`, now, lead.id));
       } else if (disposition === 'callback_requested' && input.callbackDueAt) {
-        const owner = lead.assigned_to ? db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to) : null;
-        db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+        const owner = lead.assigned_to ? (await db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to)) : null;
+        (await db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id,
-          input.callbackDueAt, `Callback the customer confirmed with ARIA${input.callbackReason ? `: ${String(input.callbackReason).slice(0, 120)}` : ''}`, now);
-      } else if (disposition === 'interested' && !db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id)) {
+          input.callbackDueAt, `Callback the customer confirmed with ARIA${input.callbackReason ? `: ${String(input.callbackReason).slice(0, 120)}` : ''}`, now));
+      } else if (disposition === 'interested' && !(await db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id))) {
         // Handover: Exotel's Connect API cannot transfer a live call, so an interested customer goes to a person
         // as a follow-up due within the hour, with ARIA's summary, for the lead's owner (or the branch queue).
-        const owner = lead.assigned_to ? db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to) : null;
+        const owner = lead.assigned_to ? (await db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to)) : null;
         const dueAt = new Date(Date.now() + HANDOVER_MIN * 60000).toISOString();
-        db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+        (await db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id, dueAt,
-          `ARIA handover: interested.${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}${summary.nextAction ? ` Next: ${String(summary.nextAction).slice(0, 120)}` : ''}`.slice(0, 500), now);
+          `ARIA handover: interested.${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}${summary.nextAction ? ` Next: ${String(summary.nextAction).slice(0, 120)}` : ''}`.slice(0, 500), now));
       }
       // Overflow: a caller nobody answered must not be dropped. Unless ARIA resolved it (or the lead is
       // closed), the team gets one call-back follow-up, with ARIA's summary when there is one.
       if (inbound && !CLOSED.includes(nextStatus) && !['not_interested', 'information_shared'].includes(disposition)
-          && !db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id)) {
-        const owner = lead.assigned_to ? db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to) : null;
+          && !(await db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id))) {
+        const owner = lead.assigned_to ? (await db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to)) : null;
         const what = answered ? (disposition ? dispositionByValue[disposition].label.toLowerCase() : 'outcome unclear') : 'caller hung up before speaking with ARIA';
-        db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
+        (await db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id, now,
-          `Call back: missed call answered by ARIA (${what}).${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}`.slice(0, 500), now);
+          `Call back: missed call answered by ARIA (${what}).${summary.summary ? ` ${String(summary.summary).slice(0, 300)}` : ''}`.slice(0, 500), now));
       }
-      recomputeNextFollowUp(db, lead.id);
+      (await recomputeNextFollowUp(db, lead.id));
     }
     return { callId: id, leadId: lead?.id || null, leadCreated: created, disposition, duplicate: false };
-  });
+  }));
 
   if (!result.duplicate) {
     logger.info(`ARIA call recorded in CRM: call ${result.callId}, lead ${result.leadId || 'none'}${result.leadCreated ? ' (new)' : ''}, ${result.disposition || 'no disposition'}`);
     import('../telephony/callService.js').then(m => m.publish(result.callId)).catch(() => {});
     // Phase 6: ARIA's answered calls get the same seven-point QA as people, from its own labelled transcript.
-    try { queueAriaReview(result.callId); } catch (e) { logger.warn(`ARIA QA could not be queued for ${result.callId}: ${e.message}`); }
+    try { (await queueAriaReview(result.callId)); } catch (e) { logger.warn(`ARIA QA could not be queued for ${result.callId}: ${e.message}`); }
   }
   return result;
 }
@@ -176,7 +178,7 @@ export function recordAriaCallSafely(input) {
 }
 
 /** Central suppression: a CRM lead marked "do not call" blocks ARIA too. */
-export function crmDoNotCall(phone) {
+export async function crmDoNotCall(phone) {
   const n = normalizeNumber(phone || '');
-  return Boolean(n && getDb().prepare("SELECT 1 FROM leads WHERE phone = ? AND status = 'dnd' LIMIT 1").get(n));
+  return Boolean(n && (await getDb().prepare("SELECT 1 FROM leads WHERE phone = ? AND status = 'dnd' LIMIT 1").get(n)));
 }

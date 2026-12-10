@@ -56,13 +56,12 @@ Built for **Innovex CS-03** (sponsor OK BOZ) by Team ATMEN. The official problem
 | Telephony | Exotel (Plivo listed, not implemented) |
 | Push notifications | Firebase Cloud Messaging (HTTP v1), off until a Firebase project is configured |
 | AI | Groq (Whisper transcription, open-weight language model) |
-| Database | SQLite with migrations. **Moving to MySQL 8** |
-| Cache | **Redis: being added** |
-| Files (recordings) | Local disk behind authorised routes. **Moving to private S3-compatible storage** |
-| Hosting | Docker; Render blueprint included (AWS-equivalent) |
+| Database | MySQL 8 (InnoDB, utf8mb4), versioned migrations applied at start-up |
+| Cache | Redis: sign-in rate limits, shared cache, Socket.IO events across servers (in-memory fallback for one server) |
+| Files (recordings) | Private S3-compatible bucket (AWS S3, MinIO, R2), encrypted at rest; local disk when no bucket is set |
+| Hosting | Docker; Render blueprint included (web service + Redis; MySQL and the bucket are external) |
 
-The problem statement's technical requirements name MySQL 8, Redis and private S3-compatible storage. That
-work is in progress on a separate branch and lands here only once the full test suite passes on it.
+How the pieces fit, and why: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Try it
 

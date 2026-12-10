@@ -69,30 +69,31 @@ async function sendOne(deviceToken, message) {
 
 // ── Devices ──────────────────────────────────────────────────────────────────────────────────────────────
 /** Registers this phone for the signed-in session. A token moves to whoever registers it last. */
-export function registerDevice(user, sessionToken, { token: deviceToken, platform, appVersion }) {
+export async function registerDevice(user, sessionToken, { token: deviceToken, platform, appVersion }) {
   const t = String(deviceToken || '').trim();
-  if (t.length < 20 || t.length > 4096 || !/^[\w:.\-]+$/.test(t)) throw httpError(400, 'Invalid device token');
+  // FCM registration tokens are about 160-250 characters; 600 matches the push_devices.token column.
+  if (t.length < 20 || t.length > 600 || !/^[\w:.\-]+$/.test(t)) throw httpError(400, 'Invalid device token');
   if (!['android', 'ios'].includes(platform)) throw httpError(400, 'Platform must be android or ios');
   if (!sessionToken) throw httpError(400, 'Sign in from the app to register for notifications');
   const v = appVersion ? String(appVersion).slice(0, 20) : null;
   const now = nowIso();
-  getDb().prepare(`INSERT INTO push_devices (token, user_id, session_hash, platform, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(token) DO UPDATE SET user_id = excluded.user_id, session_hash = excluded.session_hash, platform = excluded.platform,
-      app_version = excluded.app_version, last_seen_at = excluded.last_seen_at`).run(t, user.id, hashToken(sessionToken), platform, v, now, now);
+  (await getDb().prepare(`INSERT INTO push_devices (token, user_id, session_hash, platform, app_version, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+    AS new ON DUPLICATE KEY UPDATE user_id = new.user_id, session_hash = new.session_hash, platform = new.platform,
+      app_version = new.app_version, last_seen_at = new.last_seen_at`).run(t, user.id, hashToken(sessionToken), platform, v, now, now));
   return { registered: true, pushEnabled: pushConfigured() };
 }
-export function unregisterDevice(user, deviceToken) {
-  return getDb().prepare('DELETE FROM push_devices WHERE token = ? AND user_id = ?').run(String(deviceToken || ''), user.id).changes > 0;
+export async function unregisterDevice(user, deviceToken) {
+  return (await getDb().prepare('DELETE FROM push_devices WHERE token = ? AND user_id = ?').run(String(deviceToken || ''), user.id)).changes > 0;
 }
 /** Called on sign-out: the phone stops getting notifications for that session. */
-export function forgetSessionDevices(sessionToken) {
-  if (sessionToken) getDb().prepare('DELETE FROM push_devices WHERE session_hash = ?').run(hashToken(sessionToken));
+export async function forgetSessionDevices(sessionToken) {
+  if (sessionToken) (await getDb().prepare('DELETE FROM push_devices WHERE session_hash = ?').run(hashToken(sessionToken)));
 }
 
 /** Only devices whose session is still valid and whose user is still active. */
-function liveDevices(userId) {
-  return getDb().prepare(`SELECT d.token FROM push_devices d JOIN auth_sessions s ON s.token_hash = d.session_hash JOIN users u ON u.id = d.user_id
-    WHERE d.user_id = ? AND s.user_id = d.user_id AND s.expires_at > ? AND u.is_active = 1`).all(userId, Date.now()).map(r => r.token);
+async function liveDevices(userId) {
+  return (await getDb().prepare(`SELECT d.token FROM push_devices d JOIN auth_sessions s ON s.token_hash = d.session_hash JOIN users u ON u.id = d.user_id
+    WHERE d.user_id = ? AND s.user_id = d.user_id AND s.expires_at > ? AND u.is_active = 1`).all(userId, Date.now())).map(r => r.token);
 }
 
 const KINDS = {
@@ -109,7 +110,7 @@ const KINDS = {
 export async function notifyUser(userId, kind, data = {}, { body } = {}) {
   const k = KINDS[kind];
   if (!k || !userId || !pushConfigured()) return { sent: 0 };
-  const tokens = liveDevices(userId);
+  const tokens = (await liveDevices(userId));
   let sent = 0;
   const payload = Object.fromEntries(Object.entries({ kind, ...data }).filter(([, v]) => v != null).map(([key, v]) => [key, String(v)]));
   for (const t of tokens) {
@@ -122,7 +123,7 @@ export async function notifyUser(userId, kind, data = {}, { body } = {}) {
       });
       if (r.ok) sent++;
       else if (['UNREGISTERED', 'INVALID_ARGUMENT', 'NOT_FOUND'].includes(r.code) || r.status === 404) {
-        getDb().prepare('DELETE FROM push_devices WHERE token = ?').run(t);
+        (await getDb().prepare('DELETE FROM push_devices WHERE token = ?').run(t));
       } else logger.warn(`Push failed (${r.status} ${r.code})`);
     } catch (e) { logger.warn(`Push failed: ${e.message}`); }
   }
@@ -149,13 +150,13 @@ export function notifyAssigned(counts) {
 export async function remindFollowUps(now = Date.now()) {
   if (!pushConfigured()) return 0;
   const db = getDb();
-  const rows = db.prepare(`SELECT f.id, f.lead_id, f.employee_id FROM follow_ups f JOIN leads l ON l.id = f.lead_id
+  const rows = (await db.prepare(`SELECT f.id, f.lead_id, f.employee_id FROM follow_ups f JOIN leads l ON l.id = f.lead_id
     WHERE f.status = 'pending' AND f.reminder_sent_at IS NULL AND f.employee_id IS NOT NULL AND l.status != 'dnd'
-      AND f.scheduled_at <= ? AND f.scheduled_at >= ? LIMIT 200`).all(new Date(now + 10 * 60000).toISOString(), new Date(now - 60 * 60000).toISOString());
+      AND f.scheduled_at <= ? AND f.scheduled_at >= ? LIMIT 200`).all(new Date(now + 10 * 60000).toISOString(), new Date(now - 60 * 60000).toISOString()));
   const mark = db.prepare('UPDATE follow_ups SET reminder_sent_at = ? WHERE id = ? AND reminder_sent_at IS NULL');
   let n = 0;
   for (const r of rows) {
-    if (!mark.run(nowIso(), r.id).changes) continue; // another sweep got it
+    if (!(await mark.run(nowIso(), r.id)).changes) continue; // another sweep got it
     await notifyUser(r.employee_id, 'follow_up_due', { followUpId: r.id, leadId: r.lead_id });
     n++;
   }

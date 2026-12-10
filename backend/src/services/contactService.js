@@ -25,10 +25,10 @@ export async function updateContact(id, updates) {
 }
 // One suppression list (Phase 8): the central suppression_list table, CRM leads marked "do not call" in any
 // branch, and ARIA's older DND records (still read, for data stored before the central list existed).
-export async function isDoNotCall(phone) { return isSuppressed(phone) || crmDoNotCall(phone) || (await listRecords('dnd')).some(r => r.phone === phone); }
+export async function isDoNotCall(phone) { return (await isSuppressed(phone)) || (await crmDoNotCall(phone)) || (await listRecords('dnd')).some(r => r.phone === phone); }
 export async function addDoNotCall(phone) {
   if (!phone) return;
-  try { suppress(phone, { source: 'aria', reason: 'Customer asked ARIA not to call again' }); } catch { /* not a valid number: keep the legacy record only */ }
+  try { (await suppress(phone, { source: 'aria', reason: 'Customer asked ARIA not to call again' })); } catch { /* not a valid number: keep the legacy record only */ }
   await putRecord('dnd', phone, { phone, createdAt: new Date().toISOString() });
 }
 export function contactStats(contacts) {

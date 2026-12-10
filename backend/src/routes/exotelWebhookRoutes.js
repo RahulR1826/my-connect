@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { timingSafeEqual } from 'node:crypto';
 import { exotelWebhookToken } from '../repositories/telephonyConfigRepository.js';
 import * as exotel from '../telephony/exotel/service.js';
-import { handleAriaStatus, exotelAriaStatus } from '../aria/exotelTransport.js';
+import { handleAriaStatus, overflowReady } from '../aria/exotelTransport.js';
 import { getOverflowSettings, overflowDecision } from '../aria/overflow.js';
 import { getKillSwitch } from '../aria/campaignCrm.js';
 import { recordWebhookReceived } from '../repositories/telephonyConfigRepository.js';
@@ -14,17 +14,17 @@ import { logger } from '../utils/logger.js';
 
 const router = Router();
 
-function tokenOk(given) {
-  const expected = exotelWebhookToken();
+async function tokenOk(given) {
+  const expected = (await exotelWebhookToken());
   if (!expected || typeof given !== 'string') return false;
   const a = Buffer.from(given); const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function verify(req, res, next) {
+async function verify(req, res, next) {
   const ips = String(process.env.EXOTEL_ALLOWED_IPS || '').split(',').map(s => s.trim()).filter(Boolean);
   if (ips.length && !ips.includes(req.ip)) { logger.warn('Exotel webhook refused: source IP not allowed'); return res.status(403).type('text/plain').send('Forbidden'); }
-  if (!tokenOk(req.query.t)) { logger.warn(`Exotel webhook refused: bad token on ${req.path}`); return res.status(403).type('text/plain').send('Forbidden'); }
+  if (!(await tokenOk(req.query.t))) { logger.warn(`Exotel webhook refused: bad token on ${req.path}`); return res.status(403).type('text/plain').send('Forbidden'); }
   next();
 }
 
@@ -36,8 +36,8 @@ const params = req => {
   return out;
 };
 
-const safely = fn => (req, res) => {
-  try { fn(req, res); } catch (e) {
+const safely = fn => async (req, res) => {
+  try { await fn(req, res); } catch (e) {
     logger.error(`Exotel webhook ${req.path} failed: ${e.message}`);
     // 200 with no action for bad input we already logged; 500 makes Exotel retry transient failures.
     if (e.status && e.status < 500) res.status(200).type('text/plain').send('');
@@ -49,19 +49,33 @@ router.post('/status', verify, async (req, res, next) => {
   const p = params(req);
   if (!String(p.CustomField || '').startsWith('aria:')) return next();
   // ARIA (AI) call placed through AgentStream: the conversation session owns it, not the human call ledger.
-  try { recordWebhookReceived(); await handleAriaStatus(p); res.status(200).json({ ok: true, aria: true }); }
+  try { (await recordWebhookReceived()); await handleAriaStatus(p); res.status(200).json({ ok: true, aria: true }); }
   catch (e) { res.status(500).type('text/plain').send(''); }
-}, safely((req, res) => {
-  const r = exotel.handleStatusCallback(params(req));
+}, safely(async (req, res) => {
+  const r = (await exotel.handleStatusCallback(params(req)));
   res.status(200).json({ ok: true, ...r });
 }));
 
-// Connect applet "dial whom" URL: answers with the employee phone number to ring next.
-router.all('/dial-whom', verify, safely((req, res) => {
-  const r = exotel.dialWhom(params(req));
+/** The overflow rule for this moment: { settings, decide() } or null if it cannot be worked out (fallback: missed call). */
+async function overflowCheck() {
+  try {
+    const [settings, kill] = await Promise.all([getOverflowSettings(), getKillSwitch()]);
+    const ready = (await overflowReady(settings.via));
+    return { settings, ready, decide: () => overflowDecision({ settings, killOn: kill.on, ready }) };
+  } catch (e) { logger.warn(`ARIA overflow check failed, using the missed-call fallback: ${e.message}`); return null; }
+}
+
+// Connect applet "dial whom" URL: answers with the employee phone number to ring next. With overflow through
+// ARIA's Twilio number, once nobody can take the call it answers with that number instead (no Voicebot needed).
+router.all('/dial-whom', verify, safely(async (req, res) => {
+  const check = (await overflowCheck());
+  const ariaNumber = check?.settings.via === 'twilio_number' && check.ready.number
+    ? () => { const d = check.decide(); return d.aria ? check.ready.number : null; } : null;
+  const r = (await exotel.dialWhom(params(req), { ariaNumber }));
   if (process.env.EXOTEL_DIAL_WHOM_FORMAT === 'json') {
+    // ARIA's number is the last attempt: if it does not answer, the flow goes on to the Passthru (missed call).
     return res.status(200).json(r.number
-      ? { fetch_after_attempt: true, destination: { numbers: [r.number] }, record: true }
+      ? { fetch_after_attempt: !r.aria, destination: { numbers: [r.number] }, record: true }
       : { fetch_after_attempt: false, destination: { numbers: [] } });
   }
   res.status(200).type('text/plain').send(r.number || '');
@@ -71,17 +85,14 @@ router.all('/dial-whom', verify, safely((req, res) => {
 // (flow goes to Hangup or a "we will call you back" greeting); 302 when ARIA takes the call (flow goes to the
 // Voicebot / AgentStream applet that streams to /api/telephony/exotel/stream).
 router.all('/passthru', verify, async (req, res) => {
-  let overflow = null;
-  try {
-    const [settings, kill] = await Promise.all([getOverflowSettings(), getKillSwitch()]);
-    const ready = exotelAriaStatus();
-    overflow = () => overflowDecision({ settings, killOn: kill.on, ready });
-  } catch (e) { logger.warn(`ARIA overflow check failed, using the missed-call fallback: ${e.message}`); }
-  safely((rq, rs) => {
-    const r = exotel.passthru(params(rq), { overflow });
+  const check = (await overflowCheck());
+  // The 302 → Voicebot branch is only for the AgentStream route; the Twilio route was handled in dial-whom.
+  const overflow = check && check.settings.via !== 'twilio_number' ? check.decide : null;
+  (await safely(async (rq, rs) => {
+    const r = (await exotel.passthru(params(rq), { overflow }));
     if (r.outcome === 'overflow') rs.status(302).type('text/plain').send('ARIA');
     else rs.status(200).type('text/plain').send('OK');
-  })(req, res);
+  })(req, res));
 });
 
 export default router;

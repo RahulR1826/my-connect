@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-campaign-crm-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('campaign-crm');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -46,7 +47,7 @@ before(async () => {
     tokens[k] = (await r.json()).token;
   }
 });
-after(async () => { await crm.setKillSwitch(false); await new Promise(r => server.close(r)); });
+after(async () => { await crm.setKillSwitch(false); await new Promise(r => { server.close(r); server.closeAllConnections(); }); });
 
 test('campaign policy: calling hours and retry limits are validated; defaults follow the 9 am to 9 pm window', async () => {
   assert.deepEqual(crm.DEFAULT_POLICY, { callingStart: '09:00', callingEnd: '21:00', maxAttempts: 2, retryDelayMin: 60 });
@@ -69,9 +70,9 @@ test('only the Super Admin can build an ARIA campaign audience', async () => {
 
 let chennaiCampaign;
 test('CRM leads join a campaign once, with their lead id; closed and Do Not Call leads are left out', async () => {
-  const chn = q("SELECT id FROM branches WHERE code = 'CHN-01'").get().id;
-  const dndLead = q("SELECT id, phone FROM leads WHERE branch_id = ? AND status NOT IN ('converted','lost','dnd') LIMIT 1").get(chn);
-  q("UPDATE leads SET status = 'dnd' WHERE id = ?").run(dndLead.id);
+  const chn = (await q("SELECT id FROM branches WHERE code = 'CHN-01'").get()).id;
+  const dndLead = (await q("SELECT id, phone FROM leads WHERE branch_id = ? AND status NOT IN ('converted','lost','dnd') LIMIT 1").get(chn));
+  (await q("UPDATE leads SET status = 'dnd' WHERE id = ?").run(dndLead.id));
   chennaiCampaign = await newCampaign('Chennai renewals', { maxAttempts: 3, retryDelayMin: 30 });
 
   const preview = await req('super', `/campaign/${chennaiCampaign}/leads`, { method: 'POST', body: { branchId: chn, statuses: ['new', 'contacted', 'interested', 'follow_up', 'dnd'], dryRun: true } });
@@ -101,7 +102,7 @@ test('CRM leads join a campaign once, with their lead id; closed and Do Not Call
 test('a lead already queued in another running campaign is not added again', async () => {
   await updateCampaign(chennaiCampaign, { status: 'paused' });
   const other = await newCampaign('Overlapping campaign');
-  const chn = q("SELECT id FROM branches WHERE code = 'CHN-01'").get().id;
+  const chn = (await q("SELECT id FROM branches WHERE code = 'CHN-01'").get()).id;
   const r = await req('super', `/campaign/${other}/leads`, { method: 'POST', body: { branchId: chn, dryRun: true } });
   assert.equal(r.data.eligible, 0);
   assert.ok(r.data.skipped.otherCampaign > 0);
@@ -109,11 +110,11 @@ test('a lead already queued in another running campaign is not added again', asy
 
 test('dial-time checks: a lead closed after it was queued is skipped; retries wait for their gap', async () => {
   const [first] = await getContacts(chennaiCampaign);
-  assert.equal(crm.leadBlock(first), null);
-  q("UPDATE leads SET status = 'converted' WHERE id = ?").run(first.leadId);
-  assert.match(crm.leadBlock(first), /already converted/);
-  q("UPDATE leads SET status = 'dnd' WHERE id = ?").run(first.leadId);
-  assert.equal(crm.leadBlock(first), 'Do Not Call');
+  assert.equal((await crm.leadBlock(first)), null);
+  (await q("UPDATE leads SET status = 'converted' WHERE id = ?").run(first.leadId));
+  assert.match((await crm.leadBlock(first)), /already converted/);
+  (await q("UPDATE leads SET status = 'dnd' WHERE id = ?").run(first.leadId));
+  assert.equal((await crm.leadBlock(first)), 'Do Not Call');
 
   assert.equal(crm.due({}), true);
   assert.equal(crm.due({ nextAttemptAt: new Date(Date.now() + 60000).toISOString() }), false);
@@ -140,25 +141,25 @@ test('retries: busy and no-answer are re-queued up to the attempt limit; answere
 
 test('interested customer: ARIA hands over to a person with a follow-up and summary; outcomes count it', async () => {
   const [, , third] = await getContacts(chennaiCampaign);
-  const before = q("SELECT COUNT(*) n FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(third.leadId).n;
-  q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(third.leadId);
-  const r = recordAriaCall({
+  const before = (await q("SELECT COUNT(*) n FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(third.leadId)).n;
+  (await q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(third.leadId));
+  const r = (await recordAriaCall({
     sessionId: 'phase4-handover', channel: 'phone', provider: 'exotel', status: 'completed', durationSec: 95,
     answeredAt: new Date().toISOString(), customerPhone: third.phone, leadId: third.leadId,
     campaignId: chennaiCampaign, campaignName: 'Chennai renewals', intent: 'Interested', sentiment: 'Positive',
     summary: { summary: 'Wants the annual plan for 12 seats.', nextAction: 'Send a quote' },
     transcript: [{ role: 'user', content: 'Yes, send me the annual plan quote.' }],
-  });
+  }));
   assert.equal(r.disposition, 'interested');
-  const f = q("SELECT * FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(third.leadId);
+  const f = (await q("SELECT * FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(third.leadId));
   assert.ok(f, `handover follow-up created (had ${before} before)`);
   assert.match(f.purpose, /ARIA handover: interested\. Wants the annual plan/);
   assert.equal(f.call_id, r.callId);
   const dueIn = Date.parse(f.scheduled_at) - Date.now();
   assert.ok(dueIn > 0 && dueIn <= 60 * 60000, 'due within the hour');
 
-  recordAriaCall({ sessionId: 'phase4-busy', channel: 'phone', provider: 'exotel', status: 'busy', customerPhone: third.phone, leadId: third.leadId, campaignId: chennaiCampaign });
-  const o = crm.campaignOutcomes(chennaiCampaign);
+  (await recordAriaCall({ sessionId: 'phase4-busy', channel: 'phone', provider: 'exotel', status: 'busy', customerPhone: third.phone, leadId: third.leadId, campaignId: chennaiCampaign }));
+  const o = (await crm.campaignOutcomes(chennaiCampaign));
   assert.equal(o.calls, 2);
   assert.equal(o.answered, 1);
   assert.equal(o.byDisposition.interested, 1);
@@ -182,3 +183,6 @@ test('kill switch: pauses running campaigns and blocks starting new ones until i
   assert.equal(off.data.on, false);
   assert.equal((await req('super', '/campaign/kill-switch')).data.on, false);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

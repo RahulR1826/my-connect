@@ -19,7 +19,7 @@ export async function processCallbacks({now=Date.now()}={}){
       if(await isDoNotCall(row.phone)){await saveCallback({...row,status:'blocked',error:'Do Not Call',updatedAt:new Date().toISOString()});return;}
       // Never surprise a customer with an hours-old callback after downtime.
       if(now-Date.parse(row.dueAt)>15*60000){await saveCallback({...row,status:'missed',error:'More than 15 minutes overdue. Choose a new time.',updatedAt:new Date().toISOString()});return;}
-      if(!ariaPhoneReady())return;
+      if(!(await ariaPhoneReady()))return;
       const active=getAllSessions().some(s=>s.channel==='phone'&&!s.finalized&&getSessionContext(s.id).customerPhone===row.phone);if(active)return;
       // Claim durably before calling; uncertain outcomes must never be automatically redialed.
       await saveCallback({...row,status:'dialing',attempts:row.attempts+1,lastAttemptAt:new Date(now).toISOString(),updatedAt:new Date().toISOString()});

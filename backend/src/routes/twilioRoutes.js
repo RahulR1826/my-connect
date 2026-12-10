@@ -3,8 +3,13 @@ import { createHmac, timingSafeEqual } from 'crypto';
 import { config } from '../config/env.js';
 import { getTwilioStatus, getPublicUrl, twimlSayAndListen, twimlSayAndHangup, getAudio } from '../services/twilioService.js';
 import { processCustomerMessage, generateOpeningGreeting } from '../services/conversationService.js';
-import { getSession, getHistory, appendMessage, getSessionContext, updateSessionMetadata, getSessionMetadata } from '../services/memoryService.js';
-import { updateCallLog } from '../config/database.js';
+import { getSession, getHistory, appendMessage, getSessionContext, updateSessionMetadata, getSessionMetadata, initSession, getAllSessions } from '../services/memoryService.js';
+import { updateCallLog, saveCallLog } from '../config/database.js';
+import { randomUUID } from 'crypto';
+import { getOverflowSettings, takeTwilioHandoff } from '../aria/overflow.js';
+import { getKillSwitch } from '../aria/campaignCrm.js';
+import { normalizeNumber } from '../services/twilioService.js';
+import { getDb } from '../db/index.js';
 import { placePhoneCall, finalizePhoneCall, endPhoneCall, TERMINAL } from '../services/phoneCallService.js';
 import { updateContact, addDoNotCall } from '../services/contactService.js';
 import { logger } from '../utils/logger.js';
@@ -20,7 +25,13 @@ function verifyTwilio(req, res, next) {
   if (!config.twilio.configured || a.length !== b.length || !timingSafeEqual(a,b)) return res.status(403).json({ error: 'Invalid Twilio signature' });
   next();
 }
-router.get('/status', (req,res) => res.json(getTwilioStatus()));
+// ariaLine: which line ARIA's own calls use now (Super Admin setting); ready: whether that line can call.
+router.get('/status', async (req,res,next) => {
+  try {
+    const [{ ariaTransport }, { ariaPhoneReady }] = await Promise.all([import('../aria/exotelTransport.js'), import('../services/phoneCallService.js')]);
+    res.json({ ...getTwilioStatus(), ariaLine: await ariaTransport(), ready: await ariaPhoneReady() });
+  } catch (err) { next(err); }
+});
 router.post('/call', async (req,res,next) => { try { res.json(await placePhoneCall(req.body)); } catch (err) { next(err); } });
 router.post('/hangup', async (req,res,next) => { try { await endPhoneCall(req.body.sessionId); res.json({ ok: true }); } catch (err) { next(err); } });
 router.get('/session/:id', (req,res) => {
@@ -28,9 +39,41 @@ router.get('/session/:id', (req,res) => {
   if (!s) return res.status(404).json({ error: 'Session not found' });
   res.json({ sessionId: req.params.id, ...s });
 });
+const sessionForCallSid = callSid => (callSid ? getAllSessions().find(s => s.callSid === callSid)?.id : undefined);
+
+/**
+ * A call that reached ARIA's Twilio number (no session of ours in the URL). Set the number's "A call comes in"
+ * webhook to /api/twilio/voice. Used for overflow from Exotel: MY CONNECT dialled this number for a caller nobody
+ * could answer, and the waiting hand-off links ARIA's call to that human call and its lead.
+ */
+async function inboundSession(body) {
+  const existing = sessionForCallSid(body.CallSid);
+  if (existing) return existing; // Twilio retried the webhook
+  const [settings, kill] = await Promise.all([getOverflowSettings(), getKillSwitch()]);
+  if (!settings.enabled || settings.via !== 'twilio_number' || kill.on) return null;
+  const id = randomUUID();
+  const from = normalizeNumber(String(body.From || '')) || null;
+  const parent = (await takeTwilioHandoff(from, id));
+  const phone = parent?.customer_phone || from || 'unknown';
+  const db = getDb();
+  const lead = (parent?.lead_id && (await db.prepare('SELECT id, name, company FROM leads WHERE id = ?').get(parent.lead_id)))
+    || (phone !== 'unknown' ? (await db.prepare('SELECT id, name, company FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(phone)) : null);
+  initSession(id, { customerName: lead?.name || 'there', customerPhone: phone, customerCompany: lead?.company || '', agentName: 'Aria', inbound: true, leadId: lead?.id || null,
+    campaignName: 'Inbound', campaignObjective: 'help the caller, answer from approved facts, and take a callback request for the team', timezone: settings.timezone || 'Asia/Kolkata' });
+  const callLogId = await saveCallLog({ sessionId: id, campaignId: null, customerName: lead?.name || 'Caller', customerPhone: phone, status: 'active', startTime: new Date().toISOString() }).catch(() => null);
+  updateSessionMetadata(id, { callLogId, channel: 'phone', transport: 'twilio', inbound: true, emptyTurns: 0, parentCallId: parent?.id || null,
+    callSid: String(body.CallSid || '') || null, startTime: new Date().toISOString(), phoneStatus: 'in-progress' });
+  logger.info(`ARIA answered a call on its Twilio number${parent ? ` (overflow from call ${parent.id})` : ' (direct)'}`);
+  return id;
+}
+
 router.post('/voice', verifyTwilio, async (req,res,next) => {
-  const id = req.query.sid;
+  let id = req.query.sid;
   try {
+    if (!id) {
+      id = await inboundSession(req.body || {});
+      if (!id) return xml(res, await twimlSayAndHangup('Sorry, nobody can take your call right now. Please try again later. Goodbye.'));
+    }
     if (!getSession(id)) return xml(res, await twimlSayAndHangup('This call has expired. Goodbye.'));
     if (getSessionMetadata(id).finalized) return xml(res, await twimlSayAndHangup('This call has ended. Goodbye.'));
     let greeting = getHistory(id)[0]?.content;
@@ -74,7 +117,7 @@ router.post('/gather', verifyTwilio, async (req,res) => {
 });
 router.post('/status', verifyTwilio, async (req,res,next) => {
   try {
-    const id = req.query.sid, status = req.body.CallStatus, meta = getSessionMetadata(id);
+    const id = req.query.sid || sessionForCallSid(req.body.CallSid), status = req.body.CallStatus, meta = getSessionMetadata(id);
     if (!getSession(id) || meta.finalized) return res.sendStatus(204);
     const rank = { initiating: 0, queued: 1, initiated: 1, ringing: 2, 'in-progress': 3 };
     if (TERMINAL.has(status)) {

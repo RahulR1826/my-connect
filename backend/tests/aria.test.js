@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-aria-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('aria');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -43,16 +44,16 @@ before(async () => {
     tokens[k] = (await r.json()).token;
   }
 });
-after(() => new Promise(r => server.close(r)));
+after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
 
 const talk = [
   { role: 'assistant', content: 'Hi, this is Aria, the AI assistant for MY CONNECT. Is now a good time?' },
   { role: 'user', content: 'Yes, tell me about the annual plan.' },
 ];
-const counts = phone => ({
-  leads: q('SELECT COUNT(*) n FROM leads WHERE phone = ?').get(phone).n,
-  calls: q("SELECT COUNT(*) n FROM calls WHERE customer_phone = ? AND mode = 'ai_campaign'").get(phone).n,
-  timeline: q("SELECT COUNT(*) n FROM lead_interactions i JOIN leads l ON l.id = i.lead_id WHERE l.phone = ? AND i.type = 'ai_call'").get(phone).n,
+const counts = async phone => ({
+  leads: (await q('SELECT COUNT(*) n FROM leads WHERE phone = ?').get(phone)).n,
+  calls: (await q("SELECT COUNT(*) n FROM calls WHERE customer_phone = ? AND mode = 'ai_campaign'").get(phone)).n,
+  timeline: (await q("SELECT COUNT(*) n FROM lead_interactions i JOIN leads l ON l.id = i.lead_id WHERE l.phone = ? AND i.type = 'ai_call'").get(phone)).n,
 });
 
 test('intent maps to a disposition; ARIA never closes a sale and needs a confirmed time for a callback', () => {
@@ -65,24 +66,24 @@ test('intent maps to a disposition; ARIA never closes a sale and needs a confirm
   assert.ok(!['converted'].includes(dispositionForIntent('Interested')));
 });
 
-test('an ARIA call to an existing lead updates that lead, once, even if finalised twice', () => {
-  const lead = q("SELECT * FROM leads WHERE status = 'new' ORDER BY created_at LIMIT 1").get();
-  const before = counts(lead.phone);
+test('an ARIA call to an existing lead updates that lead, once, even if finalised twice', async () => {
+  const lead = (await q("SELECT * FROM leads WHERE status = 'new' ORDER BY created_at LIMIT 1").get());
+  const before = (await counts(lead.phone));
   const input = { sessionId: 'sess-existing', channel: 'phone', status: 'completed', durationSec: 42, customerPhone: lead.phone,
     customerName: 'Someone Else', intent: 'Interested', sentiment: 'Positive', campaignName: 'Annual plan', transcript: talk,
     summary: { summary: 'Asked about the annual plan.', nextAction: 'Send pricing' } };
-  const r1 = recordAriaCall(input);
-  const r2 = recordAriaCall(input);
+  const r1 = (await recordAriaCall(input));
+  const r2 = (await recordAriaCall(input));
   assert.equal(r1.leadId, lead.id);
   assert.equal(r1.leadCreated, false);
   assert.equal(r2.duplicate, true);
   assert.equal(r2.callId, r1.callId);
-  const after = counts(lead.phone);
+  const after = (await counts(lead.phone));
   assert.equal(after.leads, before.leads, 'no duplicate lead');
   assert.equal(after.calls, before.calls + 1, 'exactly one call row');
   assert.equal(after.timeline, before.timeline + 1, 'exactly one timeline entry');
 
-  const call = q('SELECT * FROM calls WHERE id = ?').get(r1.callId);
+  const call = (await q('SELECT * FROM calls WHERE id = ?').get(r1.callId));
   assert.equal(call.provider, 'twilio');
   assert.equal(call.mode, 'ai_campaign');
   assert.equal(call.status, 'completed');
@@ -93,71 +94,71 @@ test('an ARIA call to an existing lead updates that lead, once, even if finalise
   assert.equal(call.ai_sentiment, 'positive');
   assert.match(call.ai_summary, /annual plan/);
   assert.equal(JSON.parse(call.ai_transcript).length, 2);
-  assert.equal(q('SELECT status, name FROM leads WHERE id = ?').get(lead.id).status, 'interested');
-  assert.equal(q('SELECT name FROM leads WHERE id = ?').get(lead.id).name, lead.name, 'the lead name is not overwritten');
+  assert.equal((await q('SELECT status, name FROM leads WHERE id = ?').get(lead.id)).status, 'interested');
+  assert.equal((await q('SELECT name FROM leads WHERE id = ?').get(lead.id)).name, lead.name, 'the lead name is not overwritten');
 });
 
-test('an unknown number becomes one new AI-campaign lead in the default branch', () => {
+test('an unknown number becomes one new AI-campaign lead in the default branch', async () => {
   const phone = '+919000011122';
-  const r = recordAriaCall({ sessionId: 'sess-new', channel: 'web', status: 'completed', customerPhone: '9000011122', customerName: 'Anita Rao',
-    customerCompany: 'Rao Traders', intent: 'Needs More Information', transcript: talk, summary: { summary: 'Wants a brochure.' } });
+  const r = (await recordAriaCall({ sessionId: 'sess-new', channel: 'web', status: 'completed', customerPhone: '9000011122', customerName: 'Anita Rao',
+    customerCompany: 'Rao Traders', intent: 'Needs More Information', transcript: talk, summary: { summary: 'Wants a brochure.' } }));
   assert.equal(r.leadCreated, true);
-  const lead = q('SELECT * FROM leads WHERE id = ?').get(r.leadId);
+  const lead = (await q('SELECT * FROM leads WHERE id = ?').get(r.leadId));
   assert.equal(lead.phone, phone);
   assert.equal(lead.source, 'ai_campaign');
   assert.equal(lead.name, 'Anita Rao');
   assert.equal(lead.status, 'contacted');
-  const oldest = q("SELECT id FROM branches WHERE status = 'active' ORDER BY created_at, code LIMIT 1").get();
+  const oldest = (await q("SELECT id FROM branches WHERE status = 'active' ORDER BY created_at, code LIMIT 1").get());
   assert.equal(lead.branch_id, oldest.id);
-  assert.equal(q('SELECT provider FROM calls WHERE id = ?').get(r.callId).provider, 'simulator');
+  assert.equal((await q('SELECT provider FROM calls WHERE id = ?').get(r.callId)).provider, 'simulator');
   // A second ARIA session to the same number reuses the lead.
-  const again = recordAriaCall({ sessionId: 'sess-new-2', channel: 'web', status: 'completed', customerPhone: phone, intent: 'Interested', transcript: talk });
+  const again = (await recordAriaCall({ sessionId: 'sess-new-2', channel: 'web', status: 'completed', customerPhone: phone, intent: 'Interested', transcript: talk }));
   assert.equal(again.leadId, r.leadId);
-  assert.equal(counts(phone).leads, 1);
+  assert.equal((await counts(phone)).leads, 1);
 });
 
-test('a confirmed callback becomes a follow-up for the lead owner', () => {
-  const lead = q("SELECT * FROM leads WHERE assigned_to IS NOT NULL AND status IN ('new','contacted') LIMIT 1").get();
+test('a confirmed callback becomes a follow-up for the lead owner', async () => {
+  const lead = (await q("SELECT * FROM leads WHERE assigned_to IS NOT NULL AND status IN ('new','contacted') LIMIT 1").get());
   const due = new Date(Date.now() + 86400000).toISOString();
-  const r = recordAriaCall({ sessionId: 'sess-cb', channel: 'phone', status: 'completed', customerPhone: lead.phone, leadId: lead.id,
-    intent: 'Callback Requested', callbackDueAt: due, callbackReason: 'pricing', transcript: talk });
+  const r = (await recordAriaCall({ sessionId: 'sess-cb', channel: 'phone', status: 'completed', customerPhone: lead.phone, leadId: lead.id,
+    intent: 'Callback Requested', callbackDueAt: due, callbackReason: 'pricing', transcript: talk }));
   assert.equal(r.disposition, 'callback_requested');
-  const f = q('SELECT * FROM follow_ups WHERE call_id = ?').get(r.callId);
+  const f = (await q('SELECT * FROM follow_ups WHERE call_id = ?').get(r.callId));
   assert.ok(f);
   assert.equal(f.scheduled_at, due);
   assert.equal(f.employee_id, lead.assigned_to);
-  assert.equal(q('SELECT status, next_follow_up_at FROM leads WHERE id = ?').get(lead.id).status, 'follow_up');
+  assert.equal((await q('SELECT status, next_follow_up_at FROM leads WHERE id = ?').get(lead.id)).status, 'follow_up');
 });
 
 test('Do Not Call closes the lead, cancels follow-ups and blocks future ARIA calls', async () => {
-  const lead = q("SELECT l.* FROM leads l WHERE status NOT IN ('dnd','converted','lost') AND EXISTS (SELECT 1 FROM follow_ups f WHERE f.lead_id = l.id AND f.status = 'pending') LIMIT 1").get();
+  const lead = (await q("SELECT l.* FROM leads l WHERE status NOT IN ('dnd','converted','lost') AND EXISTS (SELECT 1 FROM follow_ups f WHERE f.lead_id = l.id AND f.status = 'pending') LIMIT 1").get());
   assert.ok(lead, 'seed has a lead with a pending follow-up');
   assert.equal(await isDoNotCall(lead.phone), false);
-  recordAriaCall({ sessionId: 'sess-dnd', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Do Not Call', transcript: [...talk, { role: 'user', content: 'Do not call me again.' }] });
-  assert.equal(q('SELECT status FROM leads WHERE id = ?').get(lead.id).status, 'dnd');
-  assert.equal(q("SELECT COUNT(*) n FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(lead.id).n, 0);
+  (await recordAriaCall({ sessionId: 'sess-dnd', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Do Not Call', transcript: [...talk, { role: 'user', content: 'Do not call me again.' }] }));
+  assert.equal((await q('SELECT status FROM leads WHERE id = ?').get(lead.id)).status, 'dnd');
+  assert.equal((await q("SELECT COUNT(*) n FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(lead.id)).n, 0);
   assert.equal(await isDoNotCall(lead.phone), true, 'the CRM DND list blocks ARIA');
 });
 
-test('unanswered and unclear calls: no invented outcome', () => {
-  const lead = q("SELECT * FROM leads WHERE status = 'new' ORDER BY created_at DESC LIMIT 1").get();
-  const busy = recordAriaCall({ sessionId: 'sess-busy', channel: 'phone', status: 'busy', customerPhone: lead.phone, intent: 'Unknown', transcript: [] });
-  const c1 = q('SELECT * FROM calls WHERE id = ?').get(busy.callId);
+test('unanswered and unclear calls: no invented outcome', async () => {
+  const lead = (await q("SELECT * FROM leads WHERE status = 'new' ORDER BY created_at DESC LIMIT 1").get());
+  const busy = (await recordAriaCall({ sessionId: 'sess-busy', channel: 'phone', status: 'busy', customerPhone: lead.phone, intent: 'Unknown', transcript: [] }));
+  const c1 = (await q('SELECT * FROM calls WHERE id = ?').get(busy.callId));
   assert.equal(c1.status, 'busy'); assert.equal(c1.disposition, 'busy'); assert.equal(c1.answered_at, null);
-  const silent = recordAriaCall({ sessionId: 'sess-silent', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Unknown', transcript: [talk[0]] });
-  assert.equal(q('SELECT status FROM calls WHERE id = ?').get(silent.callId).status, 'missed');
-  const unclear = recordAriaCall({ sessionId: 'sess-unclear', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Unknown', transcript: talk });
-  const c3 = q('SELECT * FROM calls WHERE id = ?').get(unclear.callId);
+  const silent = (await recordAriaCall({ sessionId: 'sess-silent', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Unknown', transcript: [talk[0]] }));
+  assert.equal((await q('SELECT status FROM calls WHERE id = ?').get(silent.callId)).status, 'missed');
+  const unclear = (await recordAriaCall({ sessionId: 'sess-unclear', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Unknown', transcript: talk }));
+  const c3 = (await q('SELECT * FROM calls WHERE id = ?').get(unclear.callId));
   assert.equal(c3.disposition, null);
   assert.equal(c3.disposition_status, 'not_required');
   assert.match(c3.disposition_notes, /review/i);
-  assert.equal(recordAriaCall({ sessionId: 'sess-nophone', channel: 'web', customerPhone: '', transcript: talk }), null, 'no phone, no CRM record');
+  assert.equal((await recordAriaCall({ sessionId: 'sess-nophone', channel: 'web', customerPhone: '', transcript: talk })), null, 'no phone, no CRM record');
 });
 
 test('ARIA calls appear in the calls list with branch scoping', async () => {
-  const chennai = q("SELECT id FROM branches WHERE code = 'CHN-01'").get().id;
-  const lead = q("SELECT * FROM leads WHERE branch_id = ? AND status NOT IN ('dnd') LIMIT 1").get(chennai);
-  const r = recordAriaCall({ sessionId: 'sess-scope', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Interested', transcript: talk });
+  const chennai = (await q("SELECT id FROM branches WHERE code = 'CHN-01'").get()).id;
+  const lead = (await q("SELECT * FROM leads WHERE branch_id = ? AND status NOT IN ('dnd') LIMIT 1").get(chennai));
+  const r = (await recordAriaCall({ sessionId: 'sess-scope', channel: 'phone', status: 'completed', customerPhone: lead.phone, intent: 'Interested', transcript: talk }));
   const mine = await req('chnAdmin', '/calls?limit=200');
   assert.equal(mine.status, 200);
   const list = mine.data.calls || mine.data.items;
@@ -178,8 +179,11 @@ test('the browser ARIA session writes to the CRM when it ends', async () => {
   const end = await req('super', '/call/summary', { method: 'POST', body: { sessionId } });
   assert.equal(end.status, 200);
   await req('super', '/call/summary', { method: 'POST', body: { sessionId } });
-  const rows = q("SELECT * FROM calls WHERE provider_call_id = ?").all(`aria:${sessionId}`);
+  const rows = (await q("SELECT * FROM calls WHERE provider_call_id = ?").all(`aria:${sessionId}`));
   assert.equal(rows.length, 1);
   assert.equal(rows[0].status, 'missed', 'no customer speech, so not counted as answered');
-  assert.equal(counts(phone).leads, 1);
+  assert.equal((await counts(phone)).leads, 1);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

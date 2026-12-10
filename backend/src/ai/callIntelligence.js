@@ -13,14 +13,12 @@
 //   and a follow-up. It is stored in call_copilot and NEVER written to the call or the lead: only the
 //   employee's disposition form does that (submitDisposition). If anything fails, the manual form is unaffected.
 // - ARIA calls are reviewed from ARIA's own speaker-labelled transcript (a 'transcript' source row, no audio).
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import axios from 'axios';
 import FormData from 'form-data';
 import { config } from '../config/env.js';
-import { getDb, newId } from '../db/index.js';
+import { getDb, newId, ignoreDuplicate } from '../db/index.js';
 import { generateConversationalResponse } from '../services/llmService.js';
-import { recordingsDir } from '../repositories/callRepository.js';
+import { getRecording } from '../storage/recordings.js';
 import { DISPOSITIONS, dispositionByValue, nextLeadStatus } from '../domain/dispositions.js';
 import { logger } from '../utils/logger.js';
 
@@ -99,84 +97,87 @@ export function queueAnalysis(callId) {
 export const analysisIdle = () => chain;
 
 /** At boot: pick up recordings that were waiting or half-done when the server stopped. */
-export function resumePendingAnalysis() {
-  const rows = getDb().prepare(`SELECT call_id FROM call_recordings WHERE qa_status IN ('pending','processing') ORDER BY created_at`).all();
+export async function resumePendingAnalysis() {
+  const rows = (await getDb().prepare(`SELECT call_id FROM call_recordings WHERE qa_status IN ('pending','processing') ORDER BY created_at`).all());
   for (const r of rows) queueAnalysis(r.call_id);
   return rows.length;
 }
 
-const setStatus = (callId, fields) => {
+const setStatus = async (callId, fields) => {
   const keys = Object.keys(fields);
-  getDb().prepare(`UPDATE call_recordings SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE call_id = ?`).run(...keys.map(k => fields[k]), callId);
+  (await getDb().prepare(`UPDATE call_recordings SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE call_id = ?`).run(...keys.map(k => fields[k]), callId));
 };
 
 /**
  * ARIA calls: queue a review from ARIA's own labelled transcript. No audio is involved; if Exotel's recording
  * arrives later it is attached to the same row and keeps this review.
  */
-export function queueAriaReview(callId) {
+export async function queueAriaReview(callId) {
   const db = getDb();
-  const c = db.prepare('SELECT id, mode, branch_id, duration_sec, ai_transcript, answered_at FROM calls WHERE id = ?').get(callId);
+  const c = (await db.prepare('SELECT id, mode, branch_id, duration_sec, ai_transcript, answered_at FROM calls WHERE id = ?').get(callId));
   if (!c || !isAria(c.mode) || !c.answered_at || !c.ai_transcript) return null;
   let turns = [];
   try { turns = JSON.parse(c.ai_transcript); } catch { return null; }
   if (!turns.some(t => t.role === 'user' && String(t.content || '').trim())) return null;
   const text = turns.map(t => `${t.role === 'user' ? 'Customer' : 'Agent'}: ${String(t.content || '').trim()}`).join('\n');
-  const r = db.prepare(`INSERT OR IGNORE INTO call_recordings (id, call_id, branch_id, employee_id, storage_key, mime_type, size_bytes, duration_sec, transcript, qa_status, source, created_at)
-    VALUES (?, ?, ?, NULL, '', 'text/plain', 0, ?, ?, 'pending', 'transcript', ?)`).run(newId(), c.id, c.branch_id, c.duration_sec || 0, text, new Date().toISOString());
-  return r.changes ? queueAnalysis(callId) : null;
+  const r = (await ignoreDuplicate(db.prepare(`INSERT INTO call_recordings (id, call_id, branch_id, employee_id, storage_key, mime_type, size_bytes, duration_sec, transcript, qa_status, source, created_at)
+    VALUES (?, ?, ?, NULL, '', 'text/plain', 0, ?, ?, 'pending', 'transcript', ?)`).run(newId(), c.id, c.branch_id, c.duration_sec || 0, text, new Date().toISOString())));
+  // Queued, not awaited: the review runs in the background; callers only wait for the insert.
+  if (r.changes) queueAnalysis(callId);
+  return Boolean(r.changes);
 }
 
 export async function analyseCall(callId) {
   const db = getDb();
-  const row = db.prepare(`SELECT r.storage_key, r.mime_type, r.source, c.direction, c.mode, c.duration_sec, c.disposition, c.disposition_notes,
+  const row = (await db.prepare(`SELECT r.storage_key, r.mime_type, r.source, c.direction, c.mode, c.duration_sec, c.disposition, c.disposition_notes,
       c.ai_summary, c.lead_id, l.status AS lead_status, l.name AS lead_name, l.company AS lead_company, u.name AS employee_name, b.name AS branch_name
     FROM call_recordings r JOIN calls c ON c.id = r.call_id LEFT JOIN leads l ON l.id = c.lead_id
-    LEFT JOIN users u ON u.id = c.employee_id LEFT JOIN branches b ON b.id = c.branch_id WHERE r.call_id = ?`).get(callId);
+    LEFT JOIN users u ON u.id = c.employee_id LEFT JOIN branches b ON b.id = c.branch_id WHERE r.call_id = ?`).get(callId));
   if (!row) return null;
-  setStatus(callId, { qa_status: 'processing' });
+  (await setStatus(callId, { qa_status: 'processing' }));
   const human = !isAria(row.mode);
-  if (human) copilotStatus(callId, 'pending');
+  if (human) (await copilotStatus(callId, 'pending'));
 
   try {
-    let transcript = db.prepare('SELECT transcript FROM call_recordings WHERE call_id = ?').get(callId).transcript;
+    let transcript = (await db.prepare('SELECT transcript FROM call_recordings WHERE call_id = ?').get(callId)).transcript;
     if (!transcript) {
-      const buffer = readFileSync(path.join(recordingsDir(), path.basename(row.storage_key)));
+      const buffer = (await getRecording(row.storage_key));
+      if (!buffer) throw new Error('The recording file is missing');
       transcript = await providers.transcribe(buffer, row.mime_type);
-      setStatus(callId, { transcript: transcript || '' });
+      (await setStatus(callId, { transcript: transcript || '' }));
     }
     if ((transcript.match(/[\p{L}\p{N}]+/gu) || []).length < MIN_WORDS) {
-      setStatus(callId, { qa_status: 'skipped', qa_summary: 'No conversation could be heard in the recording, so it was not scored.', qa_score: null, qa_flags: null });
-      if (human) copilotStatus(callId, 'unavailable');
+      (await setStatus(callId, { qa_status: 'skipped', qa_summary: 'No conversation could be heard in the recording, so it was not scored.', qa_score: null, qa_flags: null }));
+      if (human) (await copilotStatus(callId, 'unavailable'));
       return finish(callId);
     }
 
     const result = await reviewTranscript(row, transcript);
     // ARIA writes its own summary when the call ends; the review only fills it in if it is missing.
-    if (human || !row.ai_summary) db.prepare('UPDATE calls SET ai_summary = ?, ai_sentiment = ? WHERE id = ?').run(result.summary, result.sentiment, callId);
-    setStatus(callId, {
+    if (human || !row.ai_summary) (await db.prepare('UPDATE calls SET ai_summary = ?, ai_sentiment = ? WHERE id = ?').run(result.summary, result.sentiment, callId));
+    (await setStatus(callId, {
       qa_status: 'done', qa_score: result.score, qa_ai_score: result.score, qa_flags: JSON.stringify(result.checks), qa_summary: result.coaching,
       qa_model: scorerModel(), qa_scored_at: new Date().toISOString(), qa_review_status: 'unreviewed', qa_reviewed_by: null, qa_reviewed_at: null,
-    });
+    }));
     if (human) {
       if (result.copilot) {
         // The lead status that would follow is worked out by the CRM's own rule, not by the model.
         result.copilot.leadStatusAfter = row.lead_id ? nextLeadStatus(row.lead_status, result.copilot.disposition) : dispositionByValue[result.copilot.disposition].leadStatus;
-        copilotStatus(callId, 'ready', result.copilot);
-      } else copilotStatus(callId, 'failed');
+        (await copilotStatus(callId, 'ready', result.copilot));
+      } else (await copilotStatus(callId, 'failed'));
     }
     logger.info(`Call ${callId} analysed: QA ${result.score}`);
   } catch (err) {
     const skipped = err.code === 'NOT_CONFIGURED';
-    setStatus(callId, { qa_status: skipped ? 'skipped' : 'failed', qa_summary: skipped ? 'AI analysis is switched off on this server.' : 'The analysis could not be completed. An administrator can run it again.' });
-    if (human) copilotStatus(callId, skipped ? 'unavailable' : 'failed');
+    (await setStatus(callId, { qa_status: skipped ? 'skipped' : 'failed', qa_summary: skipped ? 'AI analysis is switched off on this server.' : 'The analysis could not be completed. An administrator can run it again.' }));
+    if (human) (await copilotStatus(callId, skipped ? 'unavailable' : 'failed'));
     if (!skipped) logger.warn(`Call ${callId} analysis failed: ${err.message}`);
   }
   return finish(callId);
 }
 
-function finish(callId) {
-  const out = insightsRow(callId);
+async function finish(callId) {
+  const out = (await insightsRow(callId));
   try { onAnalysed(callId); } catch { /* realtime is best-effort */ }
   return out;
 }
@@ -279,15 +280,15 @@ export function parseAnalysis(text, { transcript = '', now = new Date(), copilot
 }
 
 // ── Wrap-up copilot store ────────────────────────────────────────────────────
-function copilotStatus(callId, status, suggestion = null) {
-  getDb().prepare(`INSERT INTO call_copilot (call_id, status, suggestion, model, created_at) VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(call_id) DO UPDATE SET status = excluded.status, suggestion = excluded.suggestion, model = excluded.model, created_at = excluded.created_at`)
-    .run(callId, status, suggestion ? JSON.stringify(suggestion) : null, suggestion ? scorerModel() : null, new Date().toISOString());
+async function copilotStatus(callId, status, suggestion = null) {
+  (await getDb().prepare(`INSERT INTO call_copilot (call_id, status, suggestion, model, created_at) VALUES (?, ?, ?, ?, ?)
+    AS new ON DUPLICATE KEY UPDATE status = new.status, suggestion = new.suggestion, model = new.model, created_at = new.created_at`)
+    .run(callId, status, suggestion ? JSON.stringify(suggestion) : null, suggestion ? scorerModel() : null, new Date().toISOString()));
 }
 
 /** What the disposition form shows. status 'none' = no review started yet (the recording may still be uploading). */
-export function copilotFor(callId) {
-  const r = getDb().prepare('SELECT * FROM call_copilot WHERE call_id = ?').get(callId);
+export async function copilotFor(callId) {
+  const r = (await getDb().prepare('SELECT * FROM call_copilot WHERE call_id = ?').get(callId));
   if (!r) return { status: 'none', aiEnabled: aiAvailable() };
   let suggestion = null; let decision = null;
   try { suggestion = r.suggestion ? JSON.parse(r.suggestion) : null; decision = r.decision ? JSON.parse(r.decision) : null; } catch { /* corrupt row */ }
@@ -298,8 +299,8 @@ export function copilotFor(callId) {
  * Records what the employee did with the suggestion, inside the disposition transaction. Compared on the
  * server with what was actually saved, so the client cannot misreport whether the AI was followed.
  */
-export function recordCopilotDecision(db, callId, userId, { action, disposition, followUpAt, notes }) {
-  const r = db.prepare("SELECT suggestion FROM call_copilot WHERE call_id = ? AND status = 'ready'").get(callId);
+export async function recordCopilotDecision(db, callId, userId, { action, disposition, followUpAt, notes }) {
+  const r = (await db.prepare("SELECT suggestion FROM call_copilot WHERE call_id = ? AND status = 'ready'").get(callId));
   if (!r) return null;
   let s; try { s = JSON.parse(r.suggestion); } catch { return null; }
   const decision = {
@@ -309,15 +310,15 @@ export function recordCopilotDecision(db, callId, userId, { action, disposition,
     notesFromAi: Boolean(notes && s.nextAction && notes.includes(s.nextAction)),
     suggested: s.disposition, saved: disposition,
   };
-  db.prepare('UPDATE call_copilot SET decision = ?, decided_by = ?, decided_at = ? WHERE call_id = ?').run(JSON.stringify(decision), userId, new Date().toISOString(), callId);
+  (await db.prepare('UPDATE call_copilot SET decision = ?, decided_by = ?, decided_at = ? WHERE call_id = ?').run(JSON.stringify(decision), userId, new Date().toISOString(), callId));
   return decision;
 }
 
 /** What the API returns for a call's AI panel. The transcript and evidence quotes only when `withTranscript` (administrators). */
-export function insightsRow(callId, { withTranscript = false } = {}) {
-  const r = getDb().prepare(`SELECT c.ai_summary, c.ai_sentiment, c.mode, r.qa_status, r.qa_score, r.qa_flags, r.qa_summary, r.transcript, r.source,
+export async function insightsRow(callId, { withTranscript = false } = {}) {
+  const r = (await getDb().prepare(`SELECT c.ai_summary, c.ai_sentiment, c.mode, r.qa_status, r.qa_score, r.qa_flags, r.qa_summary, r.transcript, r.source,
       r.qa_model, r.qa_scored_at, r.qa_ai_score, r.qa_review_status, r.qa_reviewed_at, u.name AS reviewer
-    FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id LEFT JOIN users u ON u.id = r.qa_reviewed_by WHERE c.id = ?`).get(callId);
+    FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id LEFT JOIN users u ON u.id = r.qa_reviewed_by WHERE c.id = ?`).get(callId));
   if (!r) return null;
   let checks = [];
   try { checks = r.qa_flags ? JSON.parse(r.qa_flags) : []; } catch { /* old rows */ }
@@ -337,12 +338,13 @@ export function insightsRow(callId, { withTranscript = false } = {}) {
 }
 
 /** For a manual re-run: forget the previous result (keeping the transcript) and queue again. */
-export function resetAnalysis(callId, { retranscribe = false } = {}) {
+export async function resetAnalysis(callId, { retranscribe = false } = {}) {
   const fields = { qa_status: 'pending', qa_score: null, qa_flags: null, qa_summary: null };
-  const source = getDb().prepare('SELECT source FROM call_recordings WHERE call_id = ?').get(callId)?.source;
+  const source = (await getDb().prepare('SELECT source FROM call_recordings WHERE call_id = ?').get(callId))?.source;
   if (retranscribe && source !== 'transcript') fields.transcript = null; // ARIA's labelled transcript is the source itself
-  setStatus(callId, fields);
-  return queueAnalysis(callId);
+  (await setStatus(callId, fields));
+  queueAnalysis(callId); // runs in the background; analysisIdle() waits for it
+  return true;
 }
 
 export const aiAvailable = () => config.llm.configured;

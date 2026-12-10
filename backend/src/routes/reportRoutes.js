@@ -57,7 +57,7 @@ export function trendWindow(bucket, { to, tz }, trendDays) {
   return { from: localMidnight(last, tz, 1 - trendDays), to: end, tz };
 }
 
-router.get('/dashboard', handle((req, res) => {
+router.get('/dashboard', handle(async (req, res) => {
   const range = parseRange(req.query);
   const bucket = oneOf(req.query.trend, 'trend', ['day', 'week', 'month'], { fallback: 'day' });
   const trendDays = int(req.query.trendDays, 'trendDays', { min: 1, max: 90, fallback: 14 });
@@ -67,49 +67,49 @@ router.get('/dashboard', handle((req, res) => {
   const body = {
     range,
     role: scope.role,
-    calls: reports.callTotals(scope, range),
-    followUps: reports.followUpTotals(scope, range),
+    calls: (await reports.callTotals(scope, range)),
+    followUps: (await reports.followUpTotals(scope, range)),
     // The same numbers for the period of the same length just before, for the change shown on each tile.
-    previous: { range: previous, calls: reports.callTotals(scope, previous), followUps: reports.followUpTotals(scope, previous) },
-    trend: reports.callTrend(scope, trendWindow(bucket, range, trendDays), bucket),
+    previous: { range: previous, calls: (await reports.callTotals(scope, previous)), followUps: (await reports.followUpTotals(scope, previous)) },
+    trend: (await reports.callTrend(scope, trendWindow(bucket, range, trendDays), bucket)),
     trendBucket: bucket,
-    pipeline: reports.pipeline(scope),
-    recentCalls: reports.recentCalls(scope),
-    activity: reports.recentActivity(scope),
-    followUpQueue: reports.followUpQueue(scope, localMidnight(new Date().toISOString(), range.tz, 1)),
+    pipeline: (await reports.pipeline(scope)),
+    recentCalls: (await reports.recentCalls(scope)),
+    activity: (await reports.recentActivity(scope)),
+    followUpQueue: (await reports.followUpQueue(scope, localMidnight(new Date().toISOString(), range.tz, 1))),
     targets: DASHBOARD_TARGETS,
-    goal: insights.monthlyGoal(scope, range.tz),
-    coldLeads: insights.coldLeads(scope, { days: int(req.query.coldDays, 'coldDays', { min: 1, max: 60, fallback: 5 }) }),
-    sources: insights.leadSources(scope),
-    week: insights.weekFollowUps(scope, range.tz),
-    heatmap: insights.callHeatmap(scope, range),
-    mood: insights.customerMood(scope, range),
+    goal: (await insights.monthlyGoal(scope, range.tz)),
+    coldLeads: (await insights.coldLeads(scope, { days: int(req.query.coldDays, 'coldDays', { min: 1, max: 60, fallback: 5 }) })),
+    sources: (await insights.leadSources(scope)),
+    week: (await insights.weekFollowUps(scope, range.tz)),
+    heatmap: (await insights.callHeatmap(scope, range)),
+    mood: (await insights.customerMood(scope, range)),
   };
   // The assignment queue is for the people who hand out leads in one branch.
-  if (scope.role === 'branch_admin' || scope.role === 'team_leader') body.workload = insights.teamWorkload(scope, range.tz);
-  if (scope.role !== 'employee') body.performance = reports.employeePerformance(scope, range);
-  if (scope.role === 'super_admin' && !scope.branchId) body.branches = reports.branchComparison(range);
+  if (scope.role === 'branch_admin' || scope.role === 'team_leader') body.workload = (await insights.teamWorkload(scope, range.tz));
+  if (scope.role !== 'employee') body.performance = (await reports.employeePerformance(scope, range));
+  if (scope.role === 'super_admin' && !scope.branchId) body.branches = (await reports.branchComparison(range));
   res.json(body);
 }));
 
 // Lead funnel over 30 days, 90 days or this year.
-router.get('/dashboard/funnel', handle((req, res) => {
+router.get('/dashboard/funnel', handle(async (req, res) => {
   const tz = int(req.query.tz, 'tz', { min: -720, max: 840, fallback: 330 });
   const win = oneOf(req.query.window, 'window', insights.FUNNEL_WINDOWS, { fallback: '30d' });
-  res.json({ window: win, ...insights.leadFunnel(req.scope, insights.funnelWindow(win, tz)) });
+  res.json({ window: win, ...(await insights.leadFunnel(req.scope, insights.funnelWindow(win, tz))) });
 }));
 
 // Monthly conversion goal for a branch. Super Admin for any branch, Branch Admin for their own.
-router.put('/dashboard/target', requireRole('super_admin', 'branch_admin'), handle((req, res) => {
+router.put('/dashboard/target', requireRole('super_admin', 'branch_admin'), handle(async (req, res) => {
   const b = req.body || {};
   onlyKeys(b, ['branchId', 'monthlyConversions'], 'Target');
   const branchId = req.scope.role === 'super_admin' ? text(b.branchId, 'Branch', { required: true, max: 64 }) : req.scope.branchId;
   if (req.scope.role === 'branch_admin' && b.branchId && b.branchId !== branchId) throw httpError(403, 'You can only set the target for your own branch');
-  if (!getDb().prepare('SELECT 1 FROM branches WHERE id = ?').get(branchId)) throw httpError(404, 'Branch not found');
+  if (!(await getDb().prepare('SELECT 1 FROM branches WHERE id = ?').get(branchId))) throw httpError(404, 'Branch not found');
   const monthlyConversions = int(b.monthlyConversions, 'Monthly conversions', { min: 1, max: 100000 });
   if (monthlyConversions == null) throw httpError(400, 'Enter a monthly conversions target');
-  insights.setBranchTarget(branchId, monthlyConversions, req.user.id);
-  audit(req, 'target.updated', { entity: 'branch', entityId: branchId, branchId, detail: { monthlyConversions } });
+  (await insights.setBranchTarget(branchId, monthlyConversions, req.user.id));
+  (await audit(req, 'target.updated', { entity: 'branch', entityId: branchId, branchId, detail: { monthlyConversions } }));
   res.json({ branchId, monthlyConversions });
 }));
 
@@ -126,11 +126,11 @@ router.get('/reports', (req, res) => res.json({ reports: reportsFor(req.scope.ro
 router.get('/reports/:key', handle(async (req, res) => {
   const range = parseRange(req.query);
   const format = oneOf(req.query.format, 'format', ['json', ...Object.keys(FORMATS)], { fallback: 'json' });
-  const report = runReport(req.params.key, req.scope, range);
+  const report = (await runReport(req.params.key, req.scope, range));
 
   const db = getDb();
-  const branch = req.scope.branchId ? db.prepare('SELECT name FROM branches WHERE id = ?').get(req.scope.branchId)?.name : null;
-  const team = req.scope.role === 'team_leader' ? db.prepare('SELECT name FROM teams WHERE id = ?').get(req.scope.teamId)?.name : null;
+  const branch = req.scope.branchId ? (await db.prepare('SELECT name FROM branches WHERE id = ?').get(req.scope.branchId))?.name : null;
+  const team = req.scope.role === 'team_leader' ? (await db.prepare('SELECT name FROM teams WHERE id = ?').get(req.scope.teamId))?.name : null;
   const who = req.scope.role === 'employee' ? `${req.user.name} (ext ${req.user.extension})` : team ? `${team}, ${branch}` : branch || 'All branches';
   const tz = range.tz;
   const lastDay = new Date(new Date(range.to).getTime() - 1).toISOString();
@@ -145,7 +145,7 @@ router.get('/reports/:key', handle(async (req, res) => {
   const body = await f.render(report, meta);
   const day = iso => new Date(new Date(iso).getTime() + tz * 60000).toISOString().slice(0, 10);
   const name = `myconnect-${req.params.key}${report.dated ? `-${day(range.from)}-to-${day(lastDay)}` : `-${day(new Date().toISOString())}`}.${f.ext}`;
-  audit(req, 'report.exported', { entity: 'report', entityId: req.params.key, detail: { title: report.title, format, rows: report.rows.length } });
+  (await audit(req, 'report.exported', { entity: 'report', entityId: req.params.key, detail: { title: report.title, format, rows: report.rows.length } }));
   res.set({ 'Content-Type': f.type, 'Content-Disposition': `attachment; filename="${name}"`, 'Cache-Control': 'private, no-store' });
   res.send(body);
 }));

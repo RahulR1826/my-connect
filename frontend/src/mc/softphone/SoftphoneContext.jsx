@@ -128,12 +128,13 @@ export function SoftphoneProvider({ children }) {
       else if (audioSocket === socketIdRef.current) { setPhase('connected'); startAudio(call); }
       else setPhase('elsewhere');
     });
-    socket.on('call:ended', ({ call, reason }) => {
+    socket.on('call:ended', ({ call, reason, message }) => {
       stopRing(); setIncoming(null);
       teardown(call);
       setPhase('idle'); setCurrent(null); setViaPhone(false);
-      addPending(call);
-      if (reason === 'transferred') toast('Call transferred');
+      if (reason !== 'provider_refused') addPending(call);
+      if (reason === 'provider_refused') { void message; /* the dial request already showed Exotel's message */ }
+      else if (reason === 'transferred') toast('Call transferred');
       else if (reason === 'customer_hangup') toast('The customer hung up');
       else if (reason === 'no_answer') toast('No answer');
       else if (reason === 'rejected') toast('The customer declined the call');

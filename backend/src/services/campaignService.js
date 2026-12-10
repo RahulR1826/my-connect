@@ -23,14 +23,14 @@ export async function processCampaigns() {
       if (!pending.length) { await updateCampaign(campaign.id, { status: 'completed' }); continue; }
       const next = pending.find(c => due(c));
       if (!next) continue; // only retries waiting for their gap
-      if (!ariaPhoneReady()) { await updateCampaign(campaign.id, { status: 'paused' }); continue; }
+      if (!(await ariaPhoneReady())) { await updateCampaign(campaign.id, { status: 'paused' }); continue; }
       if (!withinCallingHours(await getPolicy(campaign.id), campaign.timezone)) continue;
       const today = localDate(Date.now(), campaign.timezone);
       if ((campaign.startDate || campaign.start_date || '').slice(0,10) > today) continue;
       const dailyLimit = campaign.dailyLimit ?? campaign.daily_limit ?? 500;
       if (contacts.filter(c => c.lastAttemptAt && localDate(c.lastAttemptAt, campaign.timezone) === today).length >= dailyLimit) continue;
       if (await isDoNotCall(next.phone)) { await updateContact(next.id, { status: 'skipped', error: 'Do Not Call' }); continue; }
-      const blocked = leadBlock(next);
+      const blocked = (await leadBlock(next));
       if (blocked) { await updateContact(next.id, { status: 'skipped', error: blocked }); continue; }
       // Recheck after awaits: a pause/stop must not launch another call.
       if ((await getCampaign(campaign.id))?.status !== 'active' || (await getKillSwitch()).on) continue;

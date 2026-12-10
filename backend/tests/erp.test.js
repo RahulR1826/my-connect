@@ -7,8 +7,9 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
+import { useTestDatabase } from './helpers/testDb.js';
 
-process.env.DATABASE_PATH = path.join(mkdtempSync(path.join(os.tmpdir(), 'myconnect-test-')), 'test.db');
+useTestDatabase('erp');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
 process.env.TWILIO_ACCOUNT_SID = ''; process.env.TWILIO_AUTH_TOKEN = ''; process.env.TWILIO_PHONE_NUMBER = '';
@@ -70,7 +71,7 @@ before(async () => {
   ids.BLR = ids.blrAdmin.branchId;
 });
 
-after(() => new Promise(r => server.close(r)));
+after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
 
 // ── Authentication ───────────────────────────────────────────────────────────
 test('unauthenticated requests are rejected', async () => {
@@ -124,21 +125,21 @@ test('Rule 1: provider secrets are encrypted at rest, masked when read back, and
   assert.equal(put.status, 200, JSON.stringify(put.data));
   assert.equal(put.data.config.credentials.apiToken, '••••9876');
   assert.ok(!JSON.stringify(put.data).includes('secret-token-9876'), 'the token never goes back to the browser');
-  const stored = JSON.parse(q("SELECT credentials_json FROM telephony_config").get().credentials_json);
+  const stored = JSON.parse((await q("SELECT credentials_json FROM telephony_config").get()).credentials_json);
   assert.match(stored.apiToken, /^enc:v1:/, 'stored encrypted');
   assert.ok(!stored.apiToken.includes('secret-token-9876'));
   // Sending the masked value back keeps the stored secret.
   await as('super').put('/telephony-config', { credentials: { apiToken: '••••9876' } });
-  assert.equal(JSON.parse(q("SELECT credentials_json FROM telephony_config").get().credentials_json).apiToken, stored.apiToken);
+  assert.equal(JSON.parse((await q("SELECT credentials_json FROM telephony_config").get()).credentials_json).apiToken, stored.apiToken);
   await as('super').put('/telephony-config', { provider: 'simulator' });
 });
 
 // ── Rule 2: exactly two central numbers ──────────────────────────────────────
 test('Rule 2: the organisation has exactly two central numbers', async () => {
-  assert.equal(q('SELECT COUNT(*) AS n FROM telephony_config').get().n, 1);
+  assert.equal((await q('SELECT COUNT(*) AS n FROM telephony_config').get()).n, 1);
   assert.equal((await as('super').put('/telephony-config', { additionalNumbers: ['+914440003000'] })).status, 400);
   assert.equal((await as('super').put('/telephony-config', { incomingNumber: '+914440009999', outgoingNumber: '+914440009999' })).status, 400);
-  assert.throws(() => q("INSERT INTO telephony_config (id, incoming_number, outgoing_number) VALUES ('second', '+911', '+912')").run());
+  await assert.rejects(() => q("INSERT INTO telephony_config (id, incoming_number, outgoing_number) VALUES ('second', '+911', '+912')").run());
   const ok = await as('super').put('/telephony-config', { incomingNumber: '+914440001000', outgoingNumber: '+914440002000' });
   assert.equal(ok.status, 200);
   const numbers = await as('priya').get('/telephony-config/numbers');
@@ -147,7 +148,7 @@ test('Rule 2: the organisation has exactly two central numbers', async () => {
 
 // ── Rule 3: no branch-level telephony ────────────────────────────────────────
 test('Rule 3: branches cannot hold telephony numbers or accounts', async () => {
-  const cols = q('PRAGMA table_info(branches)').all().map(c => c.name);
+  const cols = (await q("SELECT COLUMN_NAME AS name FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'branches'").all()).map(c => c.name);
   assert.ok(!cols.some(c => /number|phone|telephony|provider|sid|token/i.test(c)), cols.join(','));
   const r = await as('super').post('/branches', { name: 'Madurai', code: 'MDU-01', incomingNumber: '+914520000000' });
   assert.equal(r.status, 400);
@@ -160,13 +161,13 @@ test('Rule 3: branches cannot hold telephony numbers or accounts', async () => {
 test('Rule 4: new employees get an auto-generated unique extension and their own login', async () => {
   const r = await as('chnAdmin').post('/users', { name: 'Test Employee', email: 'test.employee@myconnect.demo', role: 'employee', teamId: ids.priya.teamId });
   assert.equal(r.status, 201, JSON.stringify(r.data));
-  const max = q('SELECT MAX(CAST(extension AS INTEGER)) AS m FROM users WHERE id <> ?').get(r.data.user.id).m;
+  const max = (await q('SELECT MAX(CAST(extension AS SIGNED)) AS m FROM users WHERE id <> ?').get(r.data.user.id)).m;
   assert.equal(Number(r.data.user.extension), max + 1);
   assert.equal(r.data.user.branchId, ids.CHN);
   assert.ok(r.data.temporaryPassword);
   const loginNew = await login('test.employee@myconnect.demo', r.data.temporaryPassword);
   assert.equal(loginNew.user.extension, r.data.user.extension);
-  const exts = q('SELECT extension FROM users').all().map(x => x.extension);
+  const exts = (await q('SELECT extension FROM users').all()).map(x => x.extension);
   assert.equal(new Set(exts).size, exts.length);
 });
 
@@ -196,33 +197,33 @@ test('deactivated users are signed out and cannot sign in', async () => {
 const firstLead = (branchId, extra = '') => q(`SELECT * FROM leads WHERE branch_id = ? ${extra} LIMIT 1`).get(branchId);
 
 test('Rule 10: a branch admin cannot read or change another branch\'s lead (404, not 403)', async () => {
-  const blrLead = firstLead(ids.BLR);
+  const blrLead = (await firstLead(ids.BLR));
   assert.equal((await as('chnAdmin').get(`/leads/${blrLead.id}`)).status, 404);
   assert.equal((await as('chnAdmin').patch(`/leads/${blrLead.id}`, { status: 'lost' })).status, 404);
   assert.equal((await as('chnAdmin').post(`/leads/${blrLead.id}/notes`, { notes: 'hi' })).status, 404);
   assert.equal((await as('chnAdmin').post('/leads/assign', { leadIds: [blrLead.id], assigneeId: ids.priya.id })).status, 404);
-  assert.equal(q('SELECT status FROM leads WHERE id = ?').get(blrLead.id).status, blrLead.status);
+  assert.equal((await q('SELECT status FROM leads WHERE id = ?').get(blrLead.id)).status, blrLead.status);
 });
 
 test('Rule 10: lead lists only ever contain the caller\'s branch', async () => {
   const r = await as('chnAdmin').get('/leads?pageSize=200');
   assert.ok(r.data.items.length > 0);
   assert.ok(r.data.items.every(l => l.branchId === ids.CHN));
-  assert.equal(r.data.total, q('SELECT COUNT(*) AS n FROM leads WHERE branch_id = ?').get(ids.CHN).n);
+  assert.equal(r.data.total, (await q('SELECT COUNT(*) AS n FROM leads WHERE branch_id = ?').get(ids.CHN)).n);
 });
 
 test('Rule 10: employees see only their own leads', async () => {
   const r = await as('priya').get('/leads?pageSize=200');
   assert.ok(r.data.items.length > 0);
   assert.ok(r.data.items.every(l => l.assignedTo === ids.priya.id));
-  const colleagues = firstLead(ids.CHN, `AND assigned_to = '${ids.arjun.id}'`);
+  const colleagues = (await firstLead(ids.CHN, `AND assigned_to = '${ids.arjun.id}'`));
   assert.equal((await as('priya').get(`/leads/${colleagues.id}`)).status, 404);
 });
 
 test('Rule 10: team leaders see their team\'s leads, not other teams\'', async () => {
   const r = await as('chnTl').get('/leads?pageSize=200');
   assert.ok(r.data.items.every(l => l.teamId === ids.chnTl.teamId || l.assignedTo === ids.chnTl.id));
-  const supportLead = firstLead(ids.CHN, `AND team_id = '${ids.karthik.teamId}'`);
+  const supportLead = (await firstLead(ids.CHN, `AND team_id = '${ids.karthik.teamId}'`));
   assert.equal((await as('chnTl').get(`/leads/${supportLead.id}`)).status, 404);
 });
 
@@ -240,10 +241,10 @@ test('Rule 10: users, branches, teams, follow-ups and audit are branch-scoped', 
 
 test('Rule 10: the Super Admin sees every branch and can narrow to one', async () => {
   const all = await as('super').get('/leads?pageSize=1');
-  assert.equal(all.data.total, q('SELECT COUNT(*) AS n FROM leads').get().n);
+  assert.equal(all.data.total, (await q('SELECT COUNT(*) AS n FROM leads').get()).n);
   const blr = await as('super').get(`/leads?pageSize=200&branchId=${ids.BLR}`);
   assert.ok(blr.data.items.every(l => l.branchId === ids.BLR));
-  assert.equal((await as('super').get(`/leads/${firstLead(ids.BLR).id}`)).status, 200);
+  assert.equal((await as('super').get(`/leads/${(await firstLead(ids.BLR)).id}`)).status, 200);
 });
 
 // ── CRM ──────────────────────────────────────────────────────────────────────
@@ -258,7 +259,7 @@ test('employees can create leads, which are assigned to themselves; duplicates i
 });
 
 test('CSV import previews errors and duplicates, then imports and round-robins across a team', async () => {
-  const existing = firstLead(ids.CHN).phone;
+  const existing = (await firstLead(ids.CHN)).phone;
   const csv = [
     'Customer Name,Mobile Number,Email,Company,City,Priority',
     'Asha Verma,9000011111,asha@example.com,Asha Foods,Chennai,hot',
@@ -278,18 +279,18 @@ test('CSV import previews errors and duplicates, then imports and round-robins a
   assert.equal(p.data.valid, 4);
   assert.equal(p.data.errors.length, 3);      // bad email, bad phone, duplicate in file
   assert.equal(p.data.duplicates.length, 1);  // already in branch
-  assert.equal(q("SELECT COUNT(*) AS n FROM leads WHERE phone = '+919000011111'").get().n, 0, 'dry run writes nothing');
+  assert.equal((await q("SELECT COUNT(*) AS n FROM leads WHERE phone = '+919000011111'").get()).n, 0, 'dry run writes nothing');
 
   const commit = form(); commit.append('strategy', 'round_robin'); commit.append('teamId', ids.priya.teamId);
   const c = await as('chnAdmin').upload('/leads/import', commit);
   assert.equal(c.status, 201, JSON.stringify(c.data));
   assert.equal(c.data.imported, 4);
   assert.equal(c.data.assignment.distributed, 4);
-  const owners = q(`SELECT assigned_to, team_id, source, priority FROM leads WHERE phone IN ('+919000011111','+919000011112','+919000011114','+919000011115')`).all();
+  const owners = (await q(`SELECT assigned_to, team_id, source, priority FROM leads WHERE phone IN ('+919000011111','+919000011112','+919000011114','+919000011115')`).all());
   assert.ok(owners.every(o => o.team_id === ids.priya.teamId && o.source === 'csv_import'));
   const counts = Object.values(owners.reduce((m, o) => ({ ...m, [o.assigned_to]: (m[o.assigned_to] || 0) + 1 }), {}));
   assert.ok(Math.max(...counts) - Math.min(...counts) <= 1, 'round-robin spreads leads evenly');
-  assert.equal(q("SELECT priority FROM leads WHERE phone = '+919000011114'").get().priority, 'hot', '"high" maps to hot');
+  assert.equal((await q("SELECT priority FROM leads WHERE phone = '+919000011114'").get()).priority, 'hot', '"high" maps to hot');
 });
 
 test('Excel (.xlsx) import works, including numeric phone cells', async () => {
@@ -306,7 +307,7 @@ test('Excel (.xlsx) import works, including numeric phone cells', async () => {
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.equal(r.data.imported, 2);
   assert.equal(r.data.format, 'xlsx');
-  const lead = q("SELECT * FROM leads WHERE phone = '+919000022221'").get();
+  const lead = (await q("SELECT * FROM leads WHERE phone = '+919000022221'").get());
   assert.equal(lead.assigned_to, ids.arjun.id);
   assert.equal(lead.source, 'excel_import');
 });
@@ -319,7 +320,7 @@ test('imports are admin-only and reject unsupported files', async () => {
 });
 
 test('leads cannot be assigned across branches; team leaders assign only within their team', async () => {
-  const chnLead = firstLead(ids.CHN, `AND team_id = '${ids.priya.teamId}'`);
+  const chnLead = (await firstLead(ids.CHN, `AND team_id = '${ids.priya.teamId}'`));
   assert.equal((await as('chnAdmin').post('/leads/assign', { leadIds: [chnLead.id], assigneeId: ids.rohan.id })).status, 400);
   assert.equal((await as('chnTl').post('/leads/assign', { leadIds: [chnLead.id], assigneeId: ids.karthik.id })).status, 403);
   const ok = await as('chnTl').post('/leads/assign', { leadIds: [chnLead.id], assigneeId: ids.arjun.id });
@@ -330,7 +331,7 @@ test('leads cannot be assigned across branches; team leaders assign only within 
 });
 
 test('least-loaded distribution of unassigned branch leads', async () => {
-  const before = q("SELECT COUNT(*) AS n FROM leads WHERE branch_id = ? AND assigned_to IS NULL AND status IN ('new','contacted','interested','follow_up')").get(ids.BLR).n;
+  const before = (await q("SELECT COUNT(*) AS n FROM leads WHERE branch_id = ? AND assigned_to IS NULL AND status IN ('new','contacted','interested','follow_up')").get(ids.BLR)).n;
   assert.ok(before > 0);
   const r = await as('blrAdmin').post('/leads/distribute', { strategy: 'least_loaded' });
   assert.equal(r.status, 200, JSON.stringify(r.data));
@@ -340,54 +341,54 @@ test('least-loaded distribution of unassigned branch leads', async () => {
 });
 
 test('follow-ups: schedule, complete, and keep the lead\'s next follow-up in sync', async () => {
-  const lead = firstLead(ids.CHN, `AND assigned_to = '${ids.priya.id}' AND status IN ('new','contacted','interested','follow_up')`);
+  const lead = (await firstLead(ids.CHN, `AND assigned_to = '${ids.priya.id}' AND status IN ('new','contacted','interested','follow_up')`));
   const when = new Date(Date.now() + 2 * 3600000).toISOString();
   const r = await as('priya').post('/follow-ups', { leadId: lead.id, scheduledAt: when, purpose: 'Send quotation' });
   assert.equal(r.status, 201, JSON.stringify(r.data));
   assert.equal(r.data.followUp.employeeId, ids.priya.id);
-  const next = q('SELECT next_follow_up_at FROM leads WHERE id = ?').get(lead.id).next_follow_up_at;
+  const next = (await q('SELECT next_follow_up_at FROM leads WHERE id = ?').get(lead.id)).next_follow_up_at;
   assert.ok(next <= when);
   const done = await as('priya').patch(`/follow-ups/${r.data.followUp.id}`, { status: 'completed', outcome: 'Quotation sent' });
   assert.equal(done.data.followUp.status, 'completed');
   assert.equal((await as('priya').patch(`/follow-ups/${r.data.followUp.id}`, { status: 'completed' })).status, 409);
-  const other = firstLead(ids.CHN, `AND assigned_to = '${ids.arjun.id}'`);
+  const other = (await firstLead(ids.CHN, `AND assigned_to = '${ids.arjun.id}'`));
   assert.equal((await as('priya').post('/follow-ups', { leadId: other.id, scheduledAt: when })).status, 404);
   assert.equal((await as('priya').post('/follow-ups', { leadId: lead.id, scheduledAt: '2020-01-01T00:00:00Z' })).status, 400);
 });
 
 test('closing a lead cancels its pending follow-ups', async () => {
-  const lead = firstLead(ids.CHN, `AND assigned_to = '${ids.priya.id}' AND status IN ('new','contacted','interested','follow_up')`);
+  const lead = (await firstLead(ids.CHN, `AND assigned_to = '${ids.priya.id}' AND status IN ('new','contacted','interested','follow_up')`));
   await as('priya').post('/follow-ups', { leadId: lead.id, scheduledAt: new Date(Date.now() + 86400000).toISOString() });
   const r = await as('priya').patch(`/leads/${lead.id}`, { status: 'lost' });
   assert.equal(r.status, 200);
-  assert.equal(q("SELECT COUNT(*) AS n FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(lead.id).n, 0);
+  assert.equal((await q("SELECT COUNT(*) AS n FROM follow_ups WHERE lead_id = ? AND status = 'pending'").get(lead.id)).n, 0);
   assert.equal(r.data.lead.nextFollowUpAt, null);
   const timeline = (await as('priya').get(`/leads/${lead.id}`)).data.timeline;
   assert.ok(timeline.some(t => t.type === 'status_change'));
 });
 
 test('follow-ups left pending for over 24 hours are marked missed', async () => {
-  const lead = firstLead(ids.CHN, `AND assigned_to = '${ids.arjun.id}' AND status IN ('contacted','interested','follow_up')`);
+  const lead = (await firstLead(ids.CHN, `AND assigned_to = '${ids.arjun.id}' AND status IN ('contacted','interested','follow_up')`));
   const id = 'stale-follow-up';
-  q(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, scheduled_at, status) VALUES (?, ?, ?, ?, ?, ?, 'pending')`)
-    .run(id, lead.id, lead.branch_id, lead.team_id, lead.assigned_to, new Date(Date.now() - 30 * 3600000).toISOString());
-  assert.ok(markMissedFollowUps() >= 1);
-  assert.equal(q('SELECT status FROM follow_ups WHERE id = ?').get(id).status, 'missed');
+  (await q(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, scheduled_at, status) VALUES (?, ?, ?, ?, ?, ?, 'pending')`)
+    .run(id, lead.id, lead.branch_id, lead.team_id, lead.assigned_to, new Date(Date.now() - 30 * 3600000).toISOString()));
+  assert.ok((await markMissedFollowUps()) >= 1);
+  assert.equal((await q('SELECT status FROM follow_ups WHERE id = ?').get(id)).status, 'missed');
 });
 
 // ── Dashboards ───────────────────────────────────────────────────────────────
 test('dashboards are scoped: each role sees only its own numbers', async () => {
   const from = new Date(Date.now() - 30 * 86400000).toISOString(), to = new Date(Date.now() + 60000).toISOString();
   const range = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&tz=330`;
-  const count = (where, ...p) => q(`SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND started_at < ? ${where}`).get(from, to, ...p).n;
+  const count = async (where, ...p) => (await q(`SELECT COUNT(*) AS n FROM calls WHERE started_at >= ? AND started_at < ? ${where}`).get(from, to, ...p)).n;
 
   const sup = await as('super').get('/dashboard' + range);
   assert.equal(sup.status, 200, JSON.stringify(sup.data));
-  assert.equal(sup.data.calls.total, count(''));
+  assert.equal(sup.data.calls.total, (await count('')));
   assert.ok(sup.data.branches.length >= 3);
 
   const chn = await as('chnAdmin').get('/dashboard' + range);
-  assert.equal(chn.data.calls.total, count('AND branch_id = ?', ids.CHN));
+  assert.equal(chn.data.calls.total, (await count('AND branch_id = ?', ids.CHN)));
   assert.equal(chn.data.branches, undefined, 'branch admins get no org-wide comparison');
   assert.ok(chn.data.performance.every(p => p.branchName === 'Chennai HQ'));
 
@@ -395,10 +396,10 @@ test('dashboards are scoped: each role sees only its own numbers', async () => {
   assert.ok(tl.data.performance.every(p => p.teamName === 'Outbound Sales'));
 
   const emp = await as('priya').get('/dashboard' + range);
-  assert.equal(emp.data.calls.total, count('AND employee_id = ?', ids.priya.id));
+  assert.equal(emp.data.calls.total, (await count('AND employee_id = ?', ids.priya.id)));
   assert.equal(emp.data.performance, undefined);
   assert.ok(emp.data.recentCalls.every(c => c.employeeName === 'Priya Raman'));
-  assert.equal(emp.data.pipeline.total, q('SELECT COUNT(*) AS n FROM leads WHERE assigned_to = ?').get(ids.priya.id).n);
+  assert.equal(emp.data.pipeline.total, (await q('SELECT COUNT(*) AS n FROM leads WHERE assigned_to = ?').get(ids.priya.id)).n);
 });
 
 // ── Legacy AI engine is admin-only ───────────────────────────────────────────
@@ -409,8 +410,11 @@ test('the NexusCall AI campaign engine is restricted to the Super Admin', async 
 });
 
 test('every sensitive action is written to the audit trail', async () => {
-  const actions = new Set(q('SELECT action FROM audit_events').all().map(r => r.action));
+  const actions = new Set((await q('SELECT action FROM audit_events').all()).map(r => r.action));
   for (const a of ['auth.login', 'auth.login_failed', 'telephony.config_updated', 'user.created', 'lead.imported', 'lead.assigned', 'lead.distributed']) {
     assert.ok(actions.has(a), `missing audit action ${a}`);
   }
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

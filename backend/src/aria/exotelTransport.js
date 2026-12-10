@@ -18,7 +18,8 @@ import { normalizeNumber } from '../services/twilioService.js';
 import { exotelCredentials, exotelWebhookToken, getTelephonyConfig, publicBaseUrl } from '../repositories/telephonyConfigRepository.js';
 import { ariaExotelClient } from '../telephony/exotel/service.js';
 import { getDb } from '../db/index.js';
-import { attachAriaSession } from './overflow.js';
+import { attachAriaSession, getOverflowSettings } from './overflow.js';
+import { getTwilioStatus } from '../services/twilioService.js';
 import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 
@@ -26,38 +27,57 @@ export const STREAM_PATH = '/api/telephony/exotel/stream';
 const SAMPLE_RATE = 16000;
 
 // ── Which transport ARIA phone calls use ─────────────────────────────────────
-/** ARIA_TRANSPORT=exotel|twilio forces one; otherwise Exotel when it is the live provider and fully set up. */
-export function ariaTransport() {
+/**
+ * ARIA_TRANSPORT=exotel|twilio (server) forces one; else the Super Admin's choice ("ARIA's own calls go out through");
+ * else automatic: Exotel AgentStream when Exotel is the live provider and fully set up, Twilio otherwise.
+ * AgentStream (Voicebot) is not on every Exotel plan, so Twilio can carry ARIA while people call over Exotel.
+ */
+export async function ariaTransport() {
   const forced = String(process.env.ARIA_TRANSPORT || '').toLowerCase();
   if (forced === 'twilio' || forced === 'exotel') return forced;
-  return getTelephonyConfig()?.provider === 'exotel' && exotelCredentials().complete ? 'exotel' : 'twilio';
+  const chosen = (await getOverflowSettings()).outboundVia;
+  if (chosen === 'twilio' || chosen === 'exotel') return chosen;
+  return (await getTelephonyConfig())?.provider === 'exotel' && (await exotelCredentials()).complete ? 'exotel' : 'twilio';
 }
 
-export function exotelAriaStatus() {
+export async function exotelAriaStatus() {
   const missing = [];
-  if (!exotelCredentials().complete) missing.push('Exotel account details');
+  if (!(await exotelCredentials()).complete) missing.push('Exotel account details');
   if (!publicBaseUrl()) missing.push('a public https URL (PUBLIC_URL or the ngrok tunnel)');
   if (!config.elevenlabs.sttConfigured || !config.elevenlabs.voiceId) missing.push('ElevenLabs voice (ELEVEN_API_KEY, ELEVEN_VOICE_ID)');
   // No LLM key is not blocking: ARIA then answers with its safe fallback (offers a team callback).
   return { ready: missing.length === 0, missing };
 }
 
-function streamUrl(sessionId) {
+/** Whether ARIA's Twilio number can take overflow calls: Twilio configured, a public URL, and a number to dial. */
+export function twilioOverflowStatus() {
+  const t = getTwilioStatus();
+  const missing = [];
+  if (!t.configured) missing.push('Twilio account (TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER)');
+  if (!t.publicUrl) missing.push('a public https URL (PUBLIC_URL or the ngrok tunnel)');
+  if (!config.elevenlabs.ttsConfigured && config.twilio.ttsEngine !== 'polly') missing.push('a voice for ARIA');
+  return { ready: missing.length === 0, missing, number: config.twilio.fromNumber ? normalizeNumber(config.twilio.fromNumber) : null };
+}
+/** Readiness of the overflow route in use. */
+export async function overflowReady(via) {
+  return via === 'twilio_number' ? twilioOverflowStatus() : exotelAriaStatus();
+}
+
+async function streamUrl(sessionId) {
   const base = publicBaseUrl().replace(/^http/, 'ws');
-  const token = exotelWebhookToken({ create: true });
-  const host = base.replace(/^wss?:\/\//, '');
-  // Exotel sends URL user-info as HTTP Basic auth; the query token is a fallback. Both are checked in constant time.
-  return `${base.startsWith('wss') ? 'wss' : 'ws'}://aria:${encodeURIComponent(token)}@${host}${STREAM_PATH}?sample-rate=${SAMPLE_RATE}&s=${sessionId}&t=${encodeURIComponent(token)}`;
+  const token = (await exotelWebhookToken({ create: true }));
+  // Token in the query string (checked in constant time). Basic auth is still accepted if a flow was set up with it.
+  return `${base}${STREAM_PATH}?sample-rate=${SAMPLE_RATE}&s=${sessionId}&t=${encodeURIComponent(token)}`;
 }
 
 /** Ask Exotel to ring the customer and stream the call to ARIA. Called from phoneCallService for the exotel transport. */
 export async function placeExotelAriaCall(to, sessionId) {
-  const st = exotelAriaStatus();
+  const st = (await exotelAriaStatus());
   if (!st.ready) throw Object.assign(new Error(`ARIA over Exotel needs ${st.missing.join(', ')}.`), { status: 503 });
-  const cfg = getTelephonyConfig();
-  const callback = `${publicBaseUrl()}/api/telephony/exotel/status?t=${encodeURIComponent(exotelWebhookToken({ create: true }))}`;
-  const call = await ariaExotelClient().connectStream({
-    from: to, callerId: cfg.outgoingNumber, streamUrl: streamUrl(sessionId),
+  const cfg = (await getTelephonyConfig());
+  const callback = `${publicBaseUrl()}/api/telephony/exotel/status?t=${encodeURIComponent((await exotelWebhookToken({ create: true })))}`;
+  const call = await (await ariaExotelClient()).connectStream({
+    from: to, callerId: cfg.outgoingNumber, streamUrl: (await streamUrl(sessionId)),
     statusCallback: callback, customField: `aria:${sessionId}`, timeLimit: 900,
   });
   return { sid: call.Sid, status: String(call.Status || 'queued').toLowerCase() };
@@ -70,7 +90,7 @@ export async function handleAriaStatus(p) {
   const meta = getSessionMetadata(sessionId);
   const status = String(p.Status || '').toLowerCase();
   const recordingUrl = typeof p.RecordingUrl === 'string' && /^https:\/\//.test(p.RecordingUrl) ? p.RecordingUrl : null;
-  if (recordingUrl) attachRecording(sessionId, recordingUrl);
+  if (recordingUrl) (await attachRecording(sessionId, recordingUrl));
   if (String(p.EventType || '').toLowerCase() === 'answered') {
     updateSessionMetadata(sessionId, { phoneStatus: 'in-progress', answeredAt: meta.answeredAt || new Date().toISOString() });
     return true;
@@ -84,10 +104,10 @@ export async function handleAriaStatus(p) {
 }
 
 /** The recording URL arrives on the status callback; hand it to the same download + AI review pipeline as human calls. */
-function attachRecording(sessionId, url) {
+async function attachRecording(sessionId, url) {
   updateSessionMetadata(sessionId, { recordingUrl: url });
-  getDb().prepare(`UPDATE calls SET provider_recording_url = ?, recording_status = 'pending', recording_next_at = ?
-    WHERE provider = 'exotel' AND provider_call_id = ? AND recording_status IN ('none','failed')`).run(url, new Date().toISOString(), `aria:${sessionId}`);
+  (await getDb().prepare(`UPDATE calls SET provider_recording_url = ?, recording_status = 'pending', recording_next_at = ?
+    WHERE provider = 'exotel' AND provider_call_id = ? AND recording_status IN ('none','failed')`).run(url, new Date().toISOString(), `aria:${sessionId}`));
 }
 
 // ── Audio helpers ────────────────────────────────────────────────────────────
@@ -158,9 +178,9 @@ export class AriaStream {
     const id = randomUUID();
     const from = normalizeNumber(String(s.from || '')) || String(s.from || '');
     // Overflow: the same Exotel CallSid as the human call that nobody answered. Link to it and its lead.
-    const parent = attachAriaSession(s.call_sid, id);
-    const lead = (parent?.lead_id && getDb().prepare('SELECT id, name, company FROM leads WHERE id = ?').get(parent.lead_id))
-      || (from ? getDb().prepare('SELECT id, name, company FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(from) : null);
+    const parent = (await attachAriaSession(s.call_sid, id));
+    const lead = (parent?.lead_id && (await getDb().prepare('SELECT id, name, company FROM leads WHERE id = ?').get(parent.lead_id)))
+      || (from ? (await getDb().prepare('SELECT id, name, company FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(from)) : null);
     initSession(id, { customerName: lead?.name || 'there', customerPhone: from, customerCompany: lead?.company || '', agentName: 'Aria', inbound: true, leadId: lead?.id || null,
       campaignName: 'Inbound', campaignObjective: 'help the caller, answer from approved facts, and take a callback request for the team', timezone: 'Asia/Kolkata' });
     const callLogId = await saveCallLog({ sessionId: id, campaignId: null, customerName: lead?.name || 'Caller', customerPhone: from, status: 'active', startTime: new Date().toISOString() }).catch(() => null);
@@ -255,7 +275,7 @@ export class AriaStream {
 
   /** End the call: close the stream (ends the Voicebot leg) and ask Exotel to hang up the call. */
   async hangup() {
-    if (this.callSid) ariaExotelClient().hangup(this.callSid).catch(e => logger.warn(`ARIA hang-up via Exotel failed: ${e.message}`));
+    if (this.callSid) (await (await ariaExotelClient()).hangup(this.callSid).catch(e => logger.warn(`ARIA hang-up via Exotel failed: ${e.message}`)));
     try { this.ws.close(1000, 'ARIA ended the call'); } catch { /* closed */ }
     await this.finish('aria_ended');
   }
@@ -272,27 +292,29 @@ export class AriaStream {
 }
 
 // ── WebSocket endpoint ───────────────────────────────────────────────────────
-function tokenOk(given) {
-  const expected = exotelWebhookToken();
+async function tokenOk(given) {
+  const expected = (await exotelWebhookToken());
   if (!expected || typeof given !== 'string') return false;
   const a = Buffer.from(given); const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
 }
-export function streamAuthorized(req) {
+export async function streamAuthorized(req) {
   const url = new URL(req.url, 'http://x');
   const basic = /^Basic\s+(.+)$/i.exec(req.headers.authorization || '');
   if (basic) {
     const pass = Buffer.from(basic[1], 'base64').toString('utf8').split(':').slice(1).join(':');
-    if (tokenOk(pass) || tokenOk(decodeURIComponent(pass))) return true;
+    if ((await tokenOk(pass)) || (await tokenOk(decodeURIComponent(pass)))) return true;
   }
   return tokenOk(url.searchParams.get('t'));
 }
 
 export function attachAriaStream(httpServer, opts = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
-  httpServer.on('upgrade', (req, socket, head) => {
+  httpServer.on('upgrade', async (req, socket, head) => {
     if (!req.url?.startsWith(STREAM_PATH)) return; // Socket.IO handles its own path
-    if (!streamAuthorized(req)) { logger.warn('ARIA stream refused: bad token'); socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
+    let authorized = false;
+    try { authorized = await streamAuthorized(req); } catch (e) { logger.error(`ARIA stream auth failed: ${e.message}`); }
+    if (!authorized) { logger.warn('ARIA stream refused: bad token'); socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, ws => {
       const session = new AriaStream(ws, opts);
       ws.on('message', d => { session.onMessage(d).catch(e => logger.error(`ARIA stream: ${e.message}`)); });

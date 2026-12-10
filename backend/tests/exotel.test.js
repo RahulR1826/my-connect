@@ -8,9 +8,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-exotel-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('exotel');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -66,10 +67,10 @@ const as = who => ({
   post: (r, body) => call('POST', r, { token: tokens[who], body }),
   put: (r, body) => call('PUT', r, { token: tokens[who], body }),
 });
-const status = who => q('SELECT agent_status FROM users WHERE id = ?').get(users[who].id).agent_status;
+const status = async who => (await q('SELECT agent_status FROM users WHERE id = ?').get(users[who].id)).agent_status;
 const setStatus = (who, s) => q('UPDATE users SET agent_status = ? WHERE id = ?').run(s, users[who].id);
 const callById = id => q('SELECT * FROM calls WHERE id = ?').get(id);
-const token = () => JSON.parse(q("SELECT credentials_json FROM telephony_config").get().credentials_json) && new URL(exotelUrls().status).searchParams.get('t');
+const token = async () => JSON.parse((await q("SELECT credentials_json FROM telephony_config").get()).credentials_json) && new URL(exotelUrls().status).searchParams.get('t');
 let urls;
 const exotelUrls = () => urls;
 const hook = (name, params, { method = 'POST', t = new URL(urls.status).searchParams.get('t') } = {}) => {
@@ -92,20 +93,20 @@ before(async () => {
     assert.equal(r.status, 200);
     tokens[k] = r.data.token; users[k] = r.data.user;
   }
-  q('UPDATE users SET phone = NULL WHERE id = ?').run(users.priya.id);
-  q('UPDATE users SET phone = ? WHERE id = ?').run(ARJUN_PHONE, users.arjun.id);
+  (await q('UPDATE users SET phone = NULL WHERE id = ?').run(users.priya.id));
+  (await q('UPDATE users SET phone = ? WHERE id = ?').run(ARJUN_PHONE, users.arjun.id));
   // Calls from earlier seed data must not block these agents.
-  q("UPDATE calls SET disposition_status = 'done' WHERE disposition_status = 'awaiting_disposition'").run();
+  (await q("UPDATE calls SET disposition_status = 'done' WHERE disposition_status = 'awaiting_disposition'").run());
 });
 
-after(async () => { await new Promise(r => server.close(r)); process.exit(0); });
+after(async () => { await new Promise(r => { server.close(r); server.closeAllConnections(); }); process.exit(0); });
 
 // ── Configuration ──
 test('Exotel can only be selected once its account is complete; secrets never reach the browser', async () => {
   const bad = await as('super').put('/telephony-config', { provider: 'exotel' });
   assert.equal(bad.status, 400);
   assert.equal(bad.data.code, 'PROVIDER_NOT_CONFIGURED');
-  assert.equal(q("SELECT provider FROM telephony_config").get().provider, 'simulator', 'the failed switch is rolled back');
+  assert.equal((await q("SELECT provider FROM telephony_config").get()).provider, 'simulator', 'the failed switch is rolled back');
 
   const ok = await as('super').put('/telephony-config', { provider: 'exotel', credentials: { accountSid: 'acme1', apiKey: 'key-abcdef123456', apiToken: 'tok-secret-777', subdomain: 'api.in.exotel.com' } });
   assert.equal(ok.status, 200, JSON.stringify(ok.data));
@@ -123,7 +124,7 @@ test('Exotel can only be selected once its account is complete; secrets never re
   assert.equal(ping.path, '/v1/Accounts/acme1/Calls.json');
   assert.equal(ping.host, 'api.in.exotel.com');
   assert.equal(ping.auth, `Basic ${Buffer.from('key-abcdef123456:tok-secret-777').toString('base64')}`);
-  assert.ok(q("SELECT 1 FROM audit_events WHERE action = 'telephony.connection_tested'").get());
+  assert.ok((await q("SELECT 1 FROM audit_events WHERE action = 'telephony.connection_tested'").get()));
 });
 
 test('webhooks need the token; wrong or missing tokens are refused', async () => {
@@ -137,11 +138,11 @@ test('webhooks need the token; wrong or missing tokens are refused', async () =>
 
 // ── Outbound ──
 test('outbound: the employee needs a phone, and demo mode only connects approved test numbers', async () => {
-  const lead = q(`SELECT * FROM leads WHERE assigned_to = ? AND status <> 'dnd' ORDER BY name LIMIT 1`).get(users.priya.id);
+  const lead = (await q(`SELECT * FROM leads WHERE assigned_to = ? AND status <> 'dnd' ORDER BY name LIMIT 1`).get(users.priya.id));
   const noPhone = await as('priya').post('/calls/dial', { leadId: lead.id });
   assert.equal(noPhone.status, 409);
   assert.equal(noPhone.data.code, 'AGENT_PHONE_MISSING');
-  q('UPDATE users SET phone = ? WHERE id = ?').run(PRIYA_PHONE, users.priya.id);
+  (await q('UPDATE users SET phone = ? WHERE id = ?').run(PRIYA_PHONE, users.priya.id));
   delete process.env.LIVE_CALL_ALLOWLIST;
   const off = await as('priya').post('/calls/dial', { leadId: lead.id });
   assert.equal(off.status, 403);
@@ -154,7 +155,7 @@ test('outbound: the employee needs a phone, and demo mode only connects approved
 
 let outId;
 test('outbound: Connect Two Numbers rings the employee first, shows the central outgoing number, records, and calls back', async () => {
-  const lead = q(`SELECT * FROM leads WHERE assigned_to = ? AND status <> 'dnd' ORDER BY name LIMIT 1`).get(users.priya.id);
+  const lead = (await q(`SELECT * FROM leads WHERE assigned_to = ? AND status <> 'dnd' ORDER BY name LIMIT 1`).get(users.priya.id));
   process.env.LIVE_CALL_ALLOWLIST = `${PRIYA_PHONE},${lead.phone},${ARJUN_PHONE}`;
   nextConnect = () => ({ status: 200, body: { Call: { Sid: 'sid-out-1', Status: 'queued' } } });
   const r = await as('priya').post('/calls/dial', { leadId: lead.id });
@@ -171,11 +172,11 @@ test('outbound: Connect Two Numbers rings the employee first, shows the central 
   assert.equal(req.form['StatusCallbackEvents[0]'], 'terminal');
   assert.equal(req.form['StatusCallbackEvents[1]'], 'answered');
   assert.ok(req.form.StatusCallback.startsWith('https://myconnect.example.test/api/telephony/exotel/status?t='));
-  const row = callById(outId);
+  const row = (await callById(outId));
   assert.equal(row.provider, 'exotel');
   assert.equal(row.provider_call_id, 'sid-out-1');
   assert.equal(row.status, 'ringing');
-  assert.equal(status('priya'), 'ringing');
+  assert.equal((await status('priya')), 'ringing');
 
   const again = await as('priya').post('/calls/dial', { leadId: lead.id });
   assert.equal(again.status, 409, 'one call at a time');
@@ -186,7 +187,7 @@ test('outbound: Connect Two Numbers rings the employee first, shows the central 
 test('outbound callbacks: answered → on call; terminal → completed, disposition owed, recording pending; duplicates and late events are ignored', async () => {
   const a = await hook('status', { CallSid: 'sid-out-1', EventType: 'answered', Status: 'in-progress', CustomField: outId });
   assert.equal(a.data.applied, true);
-  assert.equal(status('priya'), 'on_call');
+  assert.equal((await status('priya')), 'on_call');
   assert.equal((await hook('status', { CallSid: 'sid-out-1', EventType: 'answered', Status: 'in-progress', CustomField: outId })).data.duplicate, true);
 
   const t = await hook('status', {
@@ -194,19 +195,19 @@ test('outbound callbacks: answered → on call; terminal → completed, disposit
     RecordingUrl: 'https://recordings.exotel.test/rec/sid-out-1.mp3', Legs: [{ OnCallDuration: 50, Status: 'completed' }, { OnCallDuration: 42, Status: 'completed' }],
   });
   assert.equal(t.data.applied, true);
-  let row = callById(outId);
+  let row = (await callById(outId));
   assert.equal(row.status, 'completed');
   assert.equal(row.duration_sec, 42);
   assert.ok(row.answered_at);
   assert.equal(row.disposition_status, 'awaiting_disposition', 'Rule 8');
-  assert.equal(status('priya'), 'wrap_up');
+  assert.equal((await status('priya')), 'wrap_up');
   assert.ok(['pending', 'available'].includes(row.recording_status));
 
   // A late "answered" or a repeated terminal must not move the call backwards.
   assert.equal((await hook('status', { CallSid: 'sid-out-1', EventType: 'answered', Status: 'in-progress', CustomField: outId })).data.duplicate, true);
   const late = await hook('status', { CallSid: 'sid-out-1', EventType: 'terminal', Status: 'failed', CustomField: outId });
   assert.equal(late.data.applied, false);
-  assert.equal(callById(outId).status, 'completed');
+  assert.equal((await callById(outId)).status, 'completed');
 
   const blocked = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
   assert.equal(blocked.data.code, 'DISPOSITION_PENDING', 'Rule 8 still gates the next call');
@@ -214,9 +215,9 @@ test('outbound callbacks: answered → on call; terminal → completed, disposit
 
 test('provider recordings: downloaded once, stored privately, playable by admins only, URL never exposed', async () => {
   await exotel.processRecordings();
-  const row = callById(outId);
+  const row = (await callById(outId));
   assert.equal(row.recording_status, 'available');
-  const rec = q('SELECT * FROM call_recordings WHERE call_id = ?').get(outId);
+  const rec = (await q('SELECT * FROM call_recordings WHERE call_id = ?').get(outId));
   assert.equal(rec.mime_type, 'audio/mpeg');
   assert.ok(rec.size_bytes > 0);
   const dl = sent.find(s => s.host === 'recordings.exotel.test');
@@ -230,61 +231,76 @@ test('provider recordings: downloaded once, stored privately, playable by admins
     assert.ok(!body.includes('recordings.exotel.test'), `${who} never sees the provider URL`);
   }
   await settleDisposition('priya', outId);
-  assert.equal(q('SELECT disposition_status FROM calls WHERE id = ?').get(outId).disposition_status, 'done');
+  assert.equal((await q('SELECT disposition_status FROM calls WHERE id = ?').get(outId)).disposition_status, 'done');
 });
 
 test('recording retrieval failures are retried with backoff and then marked failed, never "recorded"', async () => {
-  q(`UPDATE calls SET recording_status = 'pending', recording_attempts = 0, recording_next_at = NULL, provider_recording_url = 'https://recordings.exotel.test/missing.mp3' WHERE id = ?`).run(outId);
-  q('DELETE FROM call_recordings WHERE call_id = ?').run(outId);
+  (await q(`UPDATE calls SET recording_status = 'pending', recording_attempts = 0, recording_next_at = NULL, provider_recording_url = 'https://recordings.exotel.test/missing.mp3' WHERE id = ?`).run(outId));
+  (await q('DELETE FROM call_recordings WHERE call_id = ?').run(outId));
   recording = () => ({ status: 404, type: 'text/plain', body: Buffer.from('nope') });
-  for (let i = 0; i < 6; i++) { q('UPDATE calls SET recording_next_at = NULL WHERE id = ?').run(outId); await exotel.processRecordings(); }
-  const row = callById(outId);
+  for (let i = 0; i < 6; i++) { (await q('UPDATE calls SET recording_next_at = NULL WHERE id = ?').run(outId)); await exotel.processRecordings(); }
+  const row = (await callById(outId));
   assert.equal(row.recording_status, 'failed');
   assert.equal(row.recording_attempts, 6);
   assert.match(row.recording_error, /404/);
-  assert.ok(!q('SELECT 1 FROM call_recordings WHERE call_id = ?').get(outId));
+  assert.ok(!(await q('SELECT 1 FROM call_recordings WHERE call_id = ?').get(outId)));
   recording = () => ({ status: 200, type: 'audio/mpeg', body: Buffer.concat([Buffer.from('ID3'), Buffer.alloc(4000, 3)]) });
 });
 
 test('outbound: employee never answers → canceled, no disposition owed; customer busy → busy with a suggested outcome', async () => {
-  setStatus('priya', 'available');
+  (await setStatus('priya', 'available'));
   nextConnect = () => ({ status: 200, body: { Call: { Sid: 'sid-out-2', Status: 'queued' } } });
   const r1 = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
   assert.equal(r1.status, 201, JSON.stringify(r1.data));
   await hook('status', { CallSid: 'sid-out-2', EventType: 'terminal', Status: 'no-answer', CustomField: r1.data.call.id, ConversationDuration: 0, Legs: [{ Status: 'no-answer' }, { Status: null }] });
-  let row = callById(r1.data.call.id);
+  let row = (await callById(r1.data.call.id));
   assert.equal(row.status, 'canceled');
   assert.equal(row.disposition_status, 'not_required');
-  assert.notEqual(status('priya'), 'wrap_up');
+  assert.notEqual((await status('priya')), 'wrap_up');
 
-  setStatus('priya', 'available');
+  (await setStatus('priya', 'available'));
   nextConnect = () => ({ status: 200, body: { Call: { Sid: 'sid-out-3', Status: 'queued' } } });
   const r2 = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
   // Terminal arrives before "answered" (out of order): the late answered event is ignored.
   await hook('status', { CallSid: 'sid-out-3', EventType: 'terminal', Status: 'busy', CustomField: r2.data.call.id, ConversationDuration: 0, Legs: [{ Status: 'completed' }, { Status: 'busy' }] });
   await hook('status', { CallSid: 'sid-out-3', EventType: 'answered', Status: 'in-progress', CustomField: r2.data.call.id });
-  row = callById(r2.data.call.id);
+  row = (await callById(r2.data.call.id));
   assert.equal(row.status, 'busy');
   assert.equal(row.ai_suggested_disposition, 'busy');
   assert.equal(row.disposition_status, 'awaiting_disposition');
-  assert.equal(status('priya'), 'wrap_up', 'the late answered event did not put her back on a call');
+  assert.equal((await status('priya')), 'wrap_up', 'the late answered event did not put her back on a call');
   await settleDisposition('priya', r2.data.call.id, 'busy');
 });
 
 test('outbound: an Exotel API error fails the call cleanly and frees the employee', async () => {
-  setStatus('priya', 'available');
+  (await setStatus('priya', 'available'));
   nextConnect = () => ({ status: 429, body: { RestException: { Message: 'Max 200 requests per minute' } } });
   const r = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
   assert.equal(r.status, 429);
-  const row = q("SELECT * FROM calls WHERE employee_id = ? ORDER BY started_at DESC LIMIT 1").get(users.priya.id);
+  const row = (await q("SELECT * FROM calls WHERE employee_id = ? ORDER BY started_at DESC LIMIT 1").get(users.priya.id));
   assert.equal(row.status, 'failed');
   assert.equal(row.disposition_status, 'not_required');
-  assert.equal(status('priya'), 'available');
-  assert.match(q("SELECT last_provider_error FROM telephony_config").get().last_provider_error, /200 requests/);
+  assert.equal((await status('priya')), 'available');
+  assert.match((await q("SELECT last_provider_error FROM telephony_config").get()).last_provider_error, /200 requests/);
+});
+
+test('outbound: Exotel refusing the call (long KYC message) fails it at once with Exotel\'s words, and frees the employee', async () => {
+  (await setStatus('priya', 'available'));
+  const kyc = 'Your account is not yet KYC compliant. Calls can only be made to verified numbers until KYC is complete. Please upload your documents in the Exotel dashboard to make calls to any number.';
+  nextConnect = () => ({ status: 403, body: { RestException: { Status: 403, Message: kyc } } });
+  const r = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
+  assert.equal(r.status, 502);
+  assert.match(r.data.error?.message || r.data.message || JSON.stringify(r.data), /KYC compliant/);
+  const row = (await q("SELECT * FROM calls WHERE employee_id = ? ORDER BY started_at DESC LIMIT 1").get(users.priya.id));
+  assert.equal(row.status, 'failed', 'not left "initiated" for the reconciliation sweep');
+  assert.equal(row.end_reason, 'provider_refused');
+  assert.match(row.provider_error, /KYC compliant/);
+  assert.equal((await status('priya')), 'available');
+  nextConnect = () => ({ status: 200, body: { Call: { Sid: `sid-${sent.length}`, Status: 'queued' } } });
 });
 
 test('hang up from the web app ends every active Exotel leg', async () => {
-  setStatus('priya', 'available');
+  (await setStatus('priya', 'available'));
   nextConnect = () => ({ status: 200, body: { Call: { Sid: 'sid-out-4', Status: 'queued' } } });
   const r = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
   const h = await as('priya').post(`/calls/${r.data.call.id}/hangup`);
@@ -297,14 +313,14 @@ test('hang up from the web app ends every active Exotel leg', async () => {
 });
 
 test('reconciliation: an open call whose callback never arrived is closed from Call Details', async () => {
-  setStatus('priya', 'available');
+  (await setStatus('priya', 'available'));
   nextConnect = () => ({ status: 200, body: { Call: { Sid: 'sid-out-5', Status: 'queued' } } });
   const r = await as('priya').post('/calls/dial', { phone: ARJUN_PHONE });
-  q("UPDATE calls SET started_at = ? WHERE id = ?").run(new Date(Date.now() - 10 * 60000).toISOString(), r.data.call.id);
+  (await q("UPDATE calls SET started_at = ? WHERE id = ?").run(new Date(Date.now() - 10 * 60000).toISOString(), r.data.call.id));
   details['sid-out-5'] = { Sid: 'sid-out-5', Status: 'completed', Duration: 30, RecordingUrl: 'https://recordings.exotel.test/rec/5.mp3', Details: { ConversationDuration: 30, Legs: [{ Leg: { Id: 1, OnCallDuration: 35, Status: 'completed' } }, { Leg: { Id: 2, OnCallDuration: 30, Status: 'completed' } }] } };
   const fixed = await exotel.reconcileOpenCalls();
   assert.ok(fixed >= 1);
-  const row = callById(r.data.call.id);
+  const row = (await callById(r.data.call.id));
   assert.equal(row.status, 'completed');
   assert.equal(row.duration_sec, 30);
   assert.equal(row.disposition_status, 'awaiting_disposition');
@@ -313,16 +329,16 @@ test('reconciliation: an open call whose callback never arrived is closed from C
 
 // ── Inbound ──
 test('inbound: the caller\'s lead owner is rung first, reservation is atomic, and the next attempt moves on', async () => {
-  setStatus('priya', 'available'); setStatus('arjun', 'available');
-  const lead = q(`SELECT * FROM leads WHERE assigned_to = ? ORDER BY name LIMIT 1`).get(users.priya.id);
+  (await setStatus('priya', 'available')); (await setStatus('arjun', 'available'));
+  const lead = (await q(`SELECT * FROM leads WHERE assigned_to = ? ORDER BY name LIMIT 1`).get(users.priya.id));
   const first = await hook('dial-whom', { CallSid: 'in-1', CallFrom: lead.phone, CallTo: '+914440001000' }, { method: 'GET' });
   assert.equal(first.status, 200);
   assert.equal(first.data, PRIYA_PHONE, 'sticky agent: the lead owner');
-  const c = q("SELECT * FROM calls WHERE provider_call_id = 'in-1'").get();
+  const c = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-1'").get());
   assert.equal(c.direction, 'inbound');
   assert.equal(c.lead_id, lead.id);
   assert.equal(c.central_number_used, '+914440001000');
-  assert.equal(status('priya'), 'ringing');
+  assert.equal((await status('priya')), 'ringing');
 
   // A second caller at the same moment cannot be given Priya.
   const other = await hook('dial-whom', { CallSid: 'in-2', CallFrom: '+919811111111' }, { method: 'GET' });
@@ -331,38 +347,62 @@ test('inbound: the caller\'s lead owner is rung first, reservation is atomic, an
   // Priya did not answer: Exotel asks again; she is freed and someone else is tried.
   const second = await hook('dial-whom', { CallSid: 'in-1', CallFrom: lead.phone }, { method: 'GET' });
   assert.notEqual(second.data, PRIYA_PHONE);
-  assert.equal(status('priya'), 'available');
+  assert.equal((await status('priya')), 'available');
   await hook('passthru', { CallSid: 'in-2', DialCallStatus: 'no-answer' }, { method: 'GET' });
 });
 
 test('inbound: answered → completed with a disposition owed by whoever answered', async () => {
-  const c = q("SELECT * FROM calls WHERE provider_call_id = 'in-1'").get();
-  const answeredBy = q('SELECT * FROM users WHERE id = ?').get(c.employee_id);
+  const c = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-1'").get());
+  const answeredBy = (await q('SELECT * FROM users WHERE id = ?').get(c.employee_id));
   const p = await hook('passthru', { CallSid: 'in-1', DialCallStatus: 'completed', DialWhomNumber: answeredBy.phone, DialCallDuration: '61', RecordingUrl: 'https://recordings.exotel.test/rec/in1.mp3' }, { method: 'GET' });
   assert.equal(p.status, 200);
-  const row = callById(c.id);
+  const row = (await callById(c.id));
   assert.equal(row.status, 'completed');
   assert.equal(row.employee_id, answeredBy.id);
   assert.equal(row.duration_sec, 61);
   assert.equal(row.disposition_status, 'awaiting_disposition');
-  assert.equal(q('SELECT agent_status FROM users WHERE id = ?').get(answeredBy.id).agent_status, 'wrap_up');
+  assert.equal((await q('SELECT agent_status FROM users WHERE id = ?').get(answeredBy.id)).agent_status, 'wrap_up');
 });
 
 test('inbound: nobody answers → one missed call and exactly one call-back follow-up, even if Exotel repeats itself', async () => {
-  q("UPDATE users SET agent_status = 'offline' WHERE role IN ('employee','team_leader')").run();
+  (await q("UPDATE users SET agent_status = 'offline' WHERE role IN ('employee','team_leader')").run());
   const r = await hook('dial-whom', { CallSid: 'in-3', CallFrom: '+919822222222' }, { method: 'GET' });
   assert.equal(r.data, '', 'nobody available: no number to ring');
   for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-3', DialCallStatus: 'no-answer' }, { method: 'GET' });
-  const row = q("SELECT * FROM calls WHERE provider_call_id = 'in-3'").get();
+  const row = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-3'").get());
   assert.equal(row.status, 'missed');
   assert.equal(row.disposition_status, 'not_required');
   // A known lead gets a follow-up; for this unknown caller there is no lead, so check the known-caller case:
-  const lead = q(`SELECT * FROM leads WHERE assigned_to = ? ORDER BY name LIMIT 1`).get(users.arjun.id);
+  const lead = (await q(`SELECT * FROM leads WHERE assigned_to = ? ORDER BY name LIMIT 1`).get(users.arjun.id));
   await hook('dial-whom', { CallSid: 'in-4', CallFrom: lead.phone }, { method: 'GET' });
   for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-4', DialCallStatus: 'no-answer' }, { method: 'GET' });
-  const missed = q("SELECT * FROM calls WHERE provider_call_id = 'in-4'").get();
+  const missed = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-4'").get());
   assert.equal(missed.status, 'missed');
-  assert.equal(q('SELECT COUNT(*) AS n FROM follow_ups WHERE call_id = ?').get(missed.id).n, 1, 'exactly one follow-up');
+  assert.equal((await q('SELECT COUNT(*) AS n FROM follow_ups WHERE call_id = ?').get(missed.id)).n, 1, 'exactly one follow-up');
+});
+
+test('inbound: a missed call to a person with no branch (Super Admin extension) still leaves one follow-up, owned in a branch', async () => {
+  (await q("UPDATE users SET agent_status = 'offline' WHERE role IN ('employee','team_leader','super_admin')").run());
+  const ext = (await q('SELECT extension FROM users WHERE id = ?').get(users.super.id)).extension || '1000';
+  (await q('UPDATE users SET extension = ? WHERE id = ?').run(ext, users.super.id));
+  const caller = '+919833344455'; // not a lead yet
+  await hook('dial-whom', { CallSid: 'in-sa', CallFrom: caller, digits: `"${ext}"` }, { method: 'GET' });
+  await hook('passthru', { CallSid: 'in-sa', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  const row = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-sa'").get());
+  assert.equal(row.status, 'missed');
+  assert.ok(row.lead_id, 'the new caller became a lead');
+  const lead = (await q('SELECT * FROM leads WHERE id = ?').get(row.lead_id));
+  assert.ok(lead.branch_id, 'in a branch');
+  const f = (await q('SELECT f.*, u.role, u.branch_id AS user_branch FROM follow_ups f JOIN users u ON u.id = f.employee_id WHERE f.call_id = ?').all(row.id));
+  assert.equal(f.length, 1, 'exactly one follow-up');
+  assert.equal(f[0].user_branch, lead.branch_id, 'owned by someone in that branch');
+  assert.ok(['employee', 'team_leader', 'branch_admin'].includes(f[0].role));
+  // A withheld number cannot be called back: missed, but no lead or follow-up is invented.
+  await hook('dial-whom', { CallSid: 'in-anon', CallFrom: 'anonymous' }, { method: 'GET' });
+  await hook('passthru', { CallSid: 'in-anon', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  const anon = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-anon'").get());
+  assert.equal(anon.status, 'missed');
+  assert.equal(anon.lead_id, null);
 });
 
 // ── Phase 0: security ──
@@ -391,7 +431,7 @@ test('request bodies are bounded', async () => {
 });
 
 test('uploads are checked by content, not by the claimed MIME type', async () => {
-  const id = q("SELECT id FROM calls WHERE employee_id = ? AND answered_at IS NOT NULL AND provider = 'simulator' AND id NOT IN (SELECT call_id FROM call_recordings) LIMIT 1").get(users.priya.id)?.id;
+  const id = (await q("SELECT id FROM calls WHERE employee_id = ? AND answered_at IS NOT NULL AND provider = 'simulator' AND id NOT IN (SELECT call_id FROM call_recordings) LIMIT 1").get(users.priya.id))?.id;
   if (!id) return;
   const f = new FormData();
   f.append('audio', new Blob([Buffer.from('<html>not audio</html>'.padEnd(64, ' '))], { type: 'audio/webm' }), 'call.webm');
@@ -421,3 +461,6 @@ test('switching back to the simulator keeps it working, labelled as a simulation
   assert.equal(sp.data.provider.name, 'simulator');
   assert.equal(sp.data.provider.live, false);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

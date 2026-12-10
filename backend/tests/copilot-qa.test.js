@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-copilot-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('copilot-qa');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -70,12 +71,12 @@ async function uploadFor(callId) {
   return req('priya', `/calls/${callId}/recording`, { method: 'POST', form });
 }
 /** One of Priya's answered calls, reopened as "awaiting disposition" (as if it just ended), with no recording yet. */
-function freshCall() {
-  const id = q(`SELECT c.id FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id JOIN leads l ON l.id = c.lead_id
+async function freshCall() {
+  const id = (await q(`SELECT c.id FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id JOIN leads l ON l.id = c.lead_id
     WHERE c.employee_id = ? AND c.answered_at IS NOT NULL AND r.id IS NULL
-    ORDER BY l.status IN ('new','contacted','interested','follow_up') DESC, c.started_at DESC LIMIT 1`).get(users.priya.id).id;
-  q("UPDATE leads SET status = 'contacted' WHERE id = (SELECT lead_id FROM calls WHERE id = ?) AND status IN ('converted','lost','dnd')").run(id);
-  q("UPDATE calls SET disposition = NULL, disposition_notes = NULL, disposition_status = 'awaiting_disposition' WHERE id = ?").run(id);
+    ORDER BY l.status IN ('new','contacted','interested','follow_up') DESC, c.started_at DESC LIMIT 1`).get(users.priya.id)).id;
+  (await q("UPDATE leads SET status = 'contacted' WHERE id = (SELECT lead_id FROM calls WHERE id = ?) AND status IN ('converted','lost','dnd')").run(id));
+  (await q("UPDATE calls SET disposition = NULL, disposition_notes = NULL, disposition_status = 'awaiting_disposition' WHERE id = ?").run(id));
   return id;
 }
 const closeOut = id => q("UPDATE calls SET disposition_status = 'done', disposition = 'information_shared' WHERE id = ? AND disposition_status = 'awaiting_disposition'").run(id);
@@ -90,7 +91,7 @@ before(async () => {
     const d = await r.json(); tokens[k] = d.token; users[k] = d.user;
   }
 });
-after(() => new Promise(r => server.close(r)));
+after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
 
 test('model output is validated: evidence is checked against the transcript, confidence is clamped, bad copilot values are dropped', () => {
   const r = ai.parseAnalysis(JSON.stringify(RESULT()), { transcript: TRANSCRIPT, copilot: true });
@@ -127,8 +128,8 @@ test('scoring weights and the compliance cap are unchanged', () => {
 let copilotCall;
 test('the copilot suggests, the employee decides: no suggestion reaches the CRM until the employee saves', async () => {
   mode = { result: RESULT() };
-  copilotCall = freshCall();
-  const leadBefore = q('SELECT l.status FROM calls c JOIN leads l ON l.id = c.lead_id WHERE c.id = ?').get(copilotCall).status;
+  copilotCall = (await freshCall());
+  const leadBefore = (await q('SELECT l.status FROM calls c JOIN leads l ON l.id = c.lead_id WHERE c.id = ?').get(copilotCall)).status;
   assert.equal((await req('priya', `/calls/${copilotCall}/copilot`)).data.status, 'none', 'nothing before the recording');
   assert.equal((await uploadFor(copilotCall)).status, 201);
   await ai.analysisIdle();
@@ -142,10 +143,10 @@ test('the copilot suggests, the employee decides: no suggestion reaches the CRM 
   assert.match(s.data.model, /^qa-v2\//);
 
   // The model's suggestion did not touch the call or the lead.
-  const call = q('SELECT disposition, disposition_status FROM calls WHERE id = ?').get(copilotCall);
+  const call = (await q('SELECT disposition, disposition_status FROM calls WHERE id = ?').get(copilotCall));
   assert.equal(call.disposition, null);
   assert.equal(call.disposition_status, 'awaiting_disposition');
-  assert.equal(q('SELECT l.status FROM calls c JOIN leads l ON l.id = c.lead_id WHERE c.id = ?').get(copilotCall).status, leadBefore);
+  assert.equal((await q('SELECT l.status FROM calls c JOIN leads l ON l.id = c.lead_id WHERE c.id = ?').get(copilotCall)).status, leadBefore);
 
   // Other people cannot read the suggestion (it quotes the call); another branch cannot even see the call.
   assert.equal((await req('chnTl', `/calls/${copilotCall}/copilot`)).status, 403);
@@ -154,11 +155,11 @@ test('the copilot suggests, the employee decides: no suggestion reaches the CRM 
   // The employee changes the outcome. What they chose is saved; the decision is logged against the suggestion.
   const saved = await req('priya', `/calls/${copilotCall}/disposition`, { method: 'POST', body: { disposition: 'interested', notes: 'Wants a quote first.', copilotAction: 'dismissed' } });
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
-  assert.equal(q('SELECT disposition FROM calls WHERE id = ?').get(copilotCall).disposition, 'interested');
+  assert.equal((await q('SELECT disposition FROM calls WHERE id = ?').get(copilotCall)).disposition, 'interested');
   assert.equal(saved.data.copilot.disposition, 'changed');
   assert.equal(saved.data.copilot.action, 'dismissed');
   assert.equal(saved.data.copilot.followUp, 'rejected');
-  const d = JSON.parse(q('SELECT decision FROM call_copilot WHERE call_id = ?').get(copilotCall).decision);
+  const d = JSON.parse((await q('SELECT decision FROM call_copilot WHERE call_id = ?').get(copilotCall)).decision);
   assert.equal(d.suggested, 'callback_requested');
   assert.equal(d.saved, 'interested');
 
@@ -167,7 +168,7 @@ test('the copilot suggests, the employee decides: no suggestion reaches the CRM 
 
 test('accepting the suggestion still goes through the normal disposition rules', async () => {
   mode = { result: RESULT() };
-  const id = freshCall();
+  const id = (await freshCall());
   await uploadFor(id); await ai.analysisIdle();
   const s = (await req('priya', `/calls/${id}/copilot`)).data.suggestion;
   const noTime = await req('priya', `/calls/${id}/disposition`, { method: 'POST', body: { disposition: s.disposition, copilotAction: 'applied' } });
@@ -180,20 +181,20 @@ test('accepting the suggestion still goes through the normal disposition rules',
 
 test('when the model fails or returns junk, the manual form still works', async () => {
   mode = { fail: true };
-  const a = freshCall();
+  const a = (await freshCall());
   await uploadFor(a); await ai.analysisIdle();
   assert.equal((await req('priya', `/calls/${a}/copilot`)).data.status, 'failed');
-  assert.equal(q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(a).qa_status, 'failed');
+  assert.equal((await q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(a)).qa_status, 'failed');
   const r = await req('priya', `/calls/${a}/disposition`, { method: 'POST', body: { disposition: 'information_shared' } });
   assert.equal(r.status, 200);
   assert.equal(r.data.copilot, null);
 
   mode = { result: RESULT({ copilot: { disposition: 'launch_rockets' } }) };
-  const b = freshCall();
+  const b = (await freshCall());
   await uploadFor(b); await ai.analysisIdle();
   assert.equal((await req('priya', `/calls/${b}/copilot`)).data.status, 'failed', 'an invalid suggestion is not shown');
-  assert.equal(q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(b).qa_status, 'done', 'the QA score is still kept');
-  closeOut(b);
+  assert.equal((await q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(b)).qa_status, 'done', 'the QA score is still kept');
+  (await closeOut(b));
 });
 
 test('evidence quotes are transcript content: administrators only; scores and explanations for everyone in scope', async () => {
@@ -210,7 +211,7 @@ test('evidence quotes are transcript content: administrators only; scores and ex
 });
 
 test('supervisor review: confirm or override, score recomputed by the rubric, history and audit kept', async () => {
-  const before = q('SELECT qa_score, qa_ai_score FROM call_recordings WHERE call_id = ?').get(copilotCall);
+  const before = (await q('SELECT qa_score, qa_ai_score FROM call_recordings WHERE call_id = ?').get(copilotCall));
   assert.equal(before.qa_score, 85);
   assert.equal((await req('priya', `/calls/${copilotCall}/qa`, { method: 'PUT', body: { checks: { objections: 'pass' }, reason: 'I did answer it' } })).status, 403);
   assert.equal((await req('chnTl', `/calls/${copilotCall}/qa`, { method: 'PUT', body: {} })).status, 403);
@@ -223,7 +224,7 @@ test('supervisor review: confirm or override, score recomputed by the rubric, hi
   assert.equal(over.status, 200, JSON.stringify(over.data));
   assert.equal(over.data.kind, 'overridden');
   assert.equal(over.data.score, 40, 'the compliance cap applies to overrides too');
-  const row = q('SELECT qa_score, qa_ai_score, qa_review_status, qa_reviewed_by FROM call_recordings WHERE call_id = ?').get(copilotCall);
+  const row = (await q('SELECT qa_score, qa_ai_score, qa_review_status, qa_reviewed_by FROM call_recordings WHERE call_id = ?').get(copilotCall));
   assert.deepEqual([row.qa_score, row.qa_ai_score, row.qa_review_status, row.qa_reviewed_by], [40, 85, 'overridden', users.chnAdmin.id]);
   const objections = over.data.insights.qa.checks.find(c => c.key === 'objections');
   assert.equal(objections.aiResult, 'fail', 'what the AI said is kept next to the supervisor\'s result');
@@ -237,35 +238,35 @@ test('supervisor review: confirm or override, score recomputed by the rubric, hi
   assert.equal(h.data.history[1].kind, 'overridden');
   assert.deepEqual(h.data.history[1].changes.map(c => [c.key, c.from, c.to]), [['objections', 'fail', 'pass'], ['compliance', 'pass', 'fail']]);
   assert.match(h.data.history[1].reason, /discount/);
-  assert.ok(q("SELECT 1 FROM audit_events WHERE action = 'qa.score_overridden' AND entity_id = ?").get(copilotCall));
-  assert.ok(q("SELECT 1 FROM audit_events WHERE action = 'qa.score_confirmed' AND entity_id = ?").get(copilotCall));
+  assert.ok((await q("SELECT 1 FROM audit_events WHERE action = 'qa.score_overridden' AND entity_id = ?").get(copilotCall)));
+  assert.ok((await q("SELECT 1 FROM audit_events WHERE action = 'qa.score_confirmed' AND entity_id = ?").get(copilotCall)));
   assert.equal((await req('priya', `/calls/${copilotCall}/qa/history`)).status, 403);
 
   // Running the AI again replaces the score but keeps the history.
   mode = { result: RESULT() };
   await req('chnAdmin', `/calls/${copilotCall}/insights`, { method: 'POST', body: {} });
   await ai.analysisIdle();
-  assert.equal(q('SELECT qa_review_status FROM call_recordings WHERE call_id = ?').get(copilotCall).qa_review_status, 'unreviewed');
-  assert.equal(q('SELECT COUNT(*) n FROM qa_score_changes WHERE call_id = ?').get(copilotCall).n, 2);
+  assert.equal((await q('SELECT qa_review_status FROM call_recordings WHERE call_id = ?').get(copilotCall)).qa_review_status, 'unreviewed');
+  assert.equal((await q('SELECT COUNT(*) n FROM qa_score_changes WHERE call_id = ?').get(copilotCall)).n, 2);
 });
 
 test('ARIA calls get the same QA from ARIA\'s own transcript, with no copilot and no recording to play', async () => {
   mode = { result: RESULT({ copilot: undefined }) };
-  const lead = q("SELECT l.id, l.phone FROM leads l JOIN branches b ON b.id = l.branch_id WHERE b.code = 'CHN-01' AND l.status IN ('new','contacted') LIMIT 1").get();
-  const r = recordAriaCall({
+  const lead = (await q("SELECT l.id, l.phone FROM leads l JOIN branches b ON b.id = l.branch_id WHERE b.code = 'CHN-01' AND l.status IN ('new','contacted') LIMIT 1").get());
+  const r = (await recordAriaCall({
     sessionId: 'phase6-aria', channel: 'phone', provider: 'twilio', status: 'completed', durationSec: 80, answeredAt: new Date().toISOString(),
     customerPhone: lead.phone, leadId: lead.id, intent: 'Interested', sentiment: 'Positive',
     summary: { summary: 'ARIA summary stays.', nextAction: 'Send pricing' },
     transcript: [{ role: 'assistant', content: 'Hello, this is ARIA from MY CONNECT.' }, { role: 'user', content: 'Yes I am interested, please send the pricing for twelve seats.' }],
-  });
+  }));
   await ai.analysisIdle();
-  const rec = q('SELECT source, qa_status, qa_score, transcript FROM call_recordings WHERE call_id = ?').get(r.callId);
+  const rec = (await q('SELECT source, qa_status, qa_score, transcript FROM call_recordings WHERE call_id = ?').get(r.callId));
   assert.equal(rec.source, 'transcript');
   assert.equal(rec.qa_status, 'done');
   assert.match(rec.transcript, /^Agent: Hello, this is ARIA/m);
   assert.match(rec.transcript, /^Customer: Yes I am interested/m);
-  assert.match(q('SELECT ai_summary FROM calls WHERE id = ?').get(r.callId).ai_summary, /^ARIA summary stays/, 'ARIA\'s own summary is not overwritten');
-  assert.equal(q('SELECT 1 FROM call_copilot WHERE call_id = ?').get(r.callId), undefined);
+  assert.match((await q('SELECT ai_summary FROM calls WHERE id = ?').get(r.callId)).ai_summary, /^ARIA summary stays/, 'ARIA\'s own summary is not overwritten');
+  assert.equal((await q('SELECT 1 FROM call_copilot WHERE call_id = ?').get(r.callId)), undefined);
   const call = await req('chnAdmin', `/calls/${r.callId}`);
   assert.equal(call.data.call.recording, null, 'a transcript-only review is not offered as a recording');
   assert.equal(call.data.call.qa.status, 'done');
@@ -298,3 +299,6 @@ test('quality report: people and ARIA, scoped, with not-scored calls counted apa
   assert.ok(own.data.groups.every(g => g.name === users.priya.name));
   assert.equal((await req('priya', '/qa/report?agent=robots')).status, 400);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

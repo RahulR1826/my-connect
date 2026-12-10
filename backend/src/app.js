@@ -33,6 +33,8 @@ import { callAnalysed } from './telephony/hub.js';
 import { callView } from './repositories/callRepository.js';
 import { requireAuth, requireRole } from './auth/index.js';
 import { openDb } from './db/index.js';
+import { cacheMode, initRedis } from './cache/redis.js';
+import { storageDriver } from './storage/recordings.js';
 import { seedDemoData } from './db/seed.js';
 import { seedDemoRecordings } from './db/seedRecordings.js';
 import { markMissedFollowUps } from './repositories/followUpRepository.js';
@@ -104,20 +106,22 @@ app.use(errorHandler);
 
 // Bootstrap
 export async function bootstrap() {
-  openDb();
+  await openDb(); // connects to MySQL and applies migrations before anything reads
+  await initRedis(); // shared cache and rate limits when REDIS_URL is set; in-process memory otherwise
   await seedDemoData();
-  seedDemoRecordings();
-  markMissedFollowUps();
-  recoverInterruptedCalls();
-  onCallAnalysed(id => callAnalysed(callView(id)));
+  (await seedDemoRecordings());
+  (await markMissedFollowUps());
+  (await recoverInterruptedCalls());
+  onCallAnalysed(async id => callAnalysed((await callView(id))));
   setRecordingHandler(id => queueAnalysis(id)); // provider recordings get the same AI review
-  resumePendingAnalysis();
+  (await resumePendingAnalysis());
   await initDatabase();
   await restoreSessions();
   await recoverCampaigns();
   logger.info(`LLM: ${config.llm.configured ? `${config.llm.provider} / ${config.llm.model}` : 'NOT CONFIGURED'}`);
   logger.info(`TTS: ${config.elevenlabs.ttsConfigured ? 'ElevenLabs (ready)' : 'NOT CONFIGURED'}`);
   logger.info(`STT: ${config.elevenlabs.sttConfigured ? 'ElevenLabs (ready)' : 'NOT CONFIGURED'}`);
+  logger.info(`Storage: recordings on ${storageDriver() === 's3' ? 'S3-compatible bucket (private)' : 'local disk'}; cache: ${cacheMode()}`);
   logger.info(`Twilio: ${config.twilio.configured ? 'configured' : 'NOT CONFIGURED'}`);
   return app;
 }

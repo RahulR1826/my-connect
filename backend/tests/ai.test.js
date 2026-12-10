@@ -5,9 +5,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-ai-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('ai');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -60,9 +61,9 @@ async function uploadFor(callId) {
   form.append('audio', new Blob([Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(2044, 1)])], { type: 'audio/webm' }), 'call.webm');
   return req('priya', `/calls/${callId}/recording`, { method: 'POST', form });
 }
-function answeredCallOf(userId) {
-  return q(`SELECT c.id FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id
-    WHERE c.employee_id = ? AND c.answered_at IS NOT NULL AND r.id IS NULL ORDER BY c.started_at DESC LIMIT 1`).get(userId).id;
+async function answeredCallOf(userId) {
+  return (await q(`SELECT c.id FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id
+    WHERE c.employee_id = ? AND c.answered_at IS NOT NULL AND r.id IS NULL ORDER BY c.started_at DESC LIMIT 1`).get(userId)).id;
 }
 
 before(async () => {
@@ -76,7 +77,7 @@ before(async () => {
     tokens[k] = d.token; users[k] = d.user;
   }
 });
-after(() => new Promise(r => server.close(r)));
+after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
 
 test('score comes from the rubric weights, not the model', () => {
   const r = ai.parseAnalysis(JSON.stringify(GOOD));
@@ -93,16 +94,16 @@ test('score comes from the rubric weights, not the model', () => {
 
 test('saving a recording queues the analysis; summary and QA land in the CRM', async () => {
   stub();
-  const callId = answeredCallOf(users.priya.id);
+  const callId = (await answeredCallOf(users.priya.id));
   const up = await uploadFor(callId);
   assert.equal(up.status, 201, JSON.stringify(up.data));
   await ai.analysisIdle();
 
-  const row = q('SELECT qa_status, qa_score, transcript FROM call_recordings WHERE call_id = ?').get(callId);
+  const row = (await q('SELECT qa_status, qa_score, transcript FROM call_recordings WHERE call_id = ?').get(callId));
   assert.equal(row.qa_status, 'done');
   assert.equal(row.qa_score, 76);
   assert.equal(row.transcript, TRANSCRIPT);
-  assert.equal(q('SELECT ai_summary FROM calls WHERE id = ?').get(callId).ai_summary, GOOD.summary);
+  assert.equal((await q('SELECT ai_summary FROM calls WHERE id = ?').get(callId)).ai_summary, GOOD.summary);
 
   // The employee sees the summary and feedback on their own call, never the transcript (Rule 6).
   const mine = await req('priya', `/calls/${callId}/insights`);
@@ -119,7 +120,7 @@ test('saving a recording queues the analysis; summary and QA land in the CRM', a
   assert.ok(!('transcript' in tl.data));
   const admin = await req('chnAdmin', `/calls/${callId}/insights`);
   assert.equal(admin.data.transcript, TRANSCRIPT);
-  assert.ok(q(`SELECT 1 FROM audit_events WHERE action = 'transcript.viewed' AND actor_id = ? AND entity_id = ?`).get(users.chnAdmin.id, callId));
+  assert.ok((await q(`SELECT 1 FROM audit_events WHERE action = 'transcript.viewed' AND actor_id = ? AND entity_id = ?`).get(users.chnAdmin.id, callId)));
 
   // Another branch cannot see it at all (Rule 10).
   assert.equal((await req('blrAdmin', `/calls/${callId}/insights`)).status, 404);
@@ -127,18 +128,18 @@ test('saving a recording queues the analysis; summary and QA land in the CRM', a
 
 test('silence is not scored, AI switched off is skipped, and admins can run it again', async () => {
   stub({ transcript: 'Thank you.' });
-  const silent = answeredCallOf(users.priya.id);
+  const silent = (await answeredCallOf(users.priya.id));
   await uploadFor(silent);
   await ai.analysisIdle();
-  const s = q('SELECT qa_status, qa_score FROM call_recordings WHERE call_id = ?').get(silent);
+  const s = (await q('SELECT qa_status, qa_score FROM call_recordings WHERE call_id = ?').get(silent));
   assert.equal(s.qa_status, 'skipped');
   assert.equal(s.qa_score, null);
 
   ai._setProviders({ transcribe: async () => { throw Object.assign(new Error('off'), { code: 'NOT_CONFIGURED' }); } });
-  const off = answeredCallOf(users.priya.id);
+  const off = (await answeredCallOf(users.priya.id));
   await uploadFor(off);
   await ai.analysisIdle();
-  assert.equal(q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(off).qa_status, 'skipped');
+  assert.equal((await q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(off)).qa_status, 'skipped');
 
   // Only administrators may re-run.
   assert.equal((await req('priya', `/calls/${off}/insights`, { method: 'POST', body: {} })).status, 403);
@@ -146,39 +147,39 @@ test('silence is not scored, AI switched off is skipped, and admins can run it a
   const again = await req('chnAdmin', `/calls/${off}/insights`, { method: 'POST', body: {} });
   assert.equal(again.status, 202);
   await ai.analysisIdle();
-  assert.equal(q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(off).qa_status, 'done');
-  assert.ok(q(`SELECT 1 FROM audit_events WHERE action = 'call.reanalysed' AND entity_id = ?`).get(off));
+  assert.equal((await q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(off)).qa_status, 'done');
+  assert.ok((await q(`SELECT 1 FROM audit_events WHERE action = 'call.reanalysed' AND entity_id = ?`).get(off)));
 });
 
 test('a model failure marks the call failed without breaking the queue', async () => {
   stub({ fail: true });
-  const bad = answeredCallOf(users.priya.id);
+  const bad = (await answeredCallOf(users.priya.id));
   await uploadFor(bad);
   await ai.analysisIdle();
-  assert.equal(q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(bad).qa_status, 'failed');
+  assert.equal((await q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(bad)).qa_status, 'failed');
 
   stub();
-  const next = answeredCallOf(users.priya.id);
+  const next = (await answeredCallOf(users.priya.id));
   await uploadFor(next);
   await ai.analysisIdle();
-  assert.equal(q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(next).qa_status, 'done');
+  assert.equal((await q('SELECT qa_status FROM call_recordings WHERE call_id = ?').get(next)).qa_status, 'done');
 });
 
 test('the call quality report lists scored calls, scoped like every report', async () => {
   const range = `&from=${new Date(Date.now() - 300 * 86400000).toISOString()}&to=${new Date(Date.now() + 86400000).toISOString()}`;
   const mine = await req('priya', `/reports/quality?x=1${range}`);
   assert.equal(mine.status, 200);
-  const scored = q(`SELECT COUNT(*) AS n FROM call_recordings WHERE employee_id = ? AND qa_status = 'done'`).get(users.priya.id).n;
+  const scored = (await q(`SELECT COUNT(*) AS n FROM call_recordings WHERE employee_id = ? AND qa_status = 'done'`).get(users.priya.id)).n;
   assert.equal(mine.data.rows.length, scored);
   assert.ok(mine.data.rows.some(r => r.score === 76));
   assert.ok(!mine.data.columns.some(c => c.key === 'employee'));
   const blr = (await req('blrAdmin', `/reports/quality?x=1${range}`)).data;
-  const blrNames = new Set(q('SELECT name FROM users WHERE branch_id = ?').all(users.blrAdmin.branchId).map(r => r.name));
+  const blrNames = new Set((await q('SELECT name FROM users WHERE branch_id = ?').all(users.blrAdmin.branchId)).map(r => r.name));
   assert.ok(blr.rows.length >= 1 && blr.rows.every(r => blrNames.has(r.employee)));
 });
 
 test('a fresh demo database comes with recorded, AI-reviewed calls in every branch', async () => {
-  const rows = q(`SELECT r.storage_key, r.qa_status, r.qa_score, c.branch_id, c.duration_sec, r.duration_sec AS rec_sec FROM call_recordings r JOIN calls c ON c.id = r.call_id WHERE r.storage_key LIKE 'demo-%'`).all();
+  const rows = (await q(`SELECT r.storage_key, r.qa_status, r.qa_score, c.branch_id, c.duration_sec, r.duration_sec AS rec_sec FROM call_recordings r JOIN calls c ON c.id = r.call_id WHERE r.storage_key LIKE 'demo-%'`).all());
   assert.equal(rows.length, 5);
   assert.ok(rows.every(r => r.qa_status === 'done' && r.qa_score !== null && r.duration_sec === r.rec_sec));
   assert.equal(new Set(rows.map(r => r.branch_id)).size, 3);
@@ -194,6 +195,9 @@ test('a fresh demo database comes with recorded, AI-reviewed calls in every bran
 
   // Seeding again changes nothing.
   const { seedDemoRecordings } = await import('../src/db/seedRecordings.js');
-  assert.equal(seedDemoRecordings(), 0);
-  assert.equal(q(`SELECT COUNT(*) AS n FROM call_recordings WHERE storage_key LIKE 'demo-%'`).get().n, 5);
+  assert.equal((await seedDemoRecordings()), 0);
+  assert.equal((await q(`SELECT COUNT(*) AS n FROM call_recordings WHERE storage_key LIKE 'demo-%'`).get()).n, 5);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

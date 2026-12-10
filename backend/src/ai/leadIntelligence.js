@@ -31,15 +31,15 @@ const LAST_OUTCOME = {
 const priorityOf = score => (score >= BANDS.hot ? 'hot' : score >= BANDS.warm ? 'warm' : 'cold');
 
 /** Everything the rules look at for one lead, read in one place so the "data used" list is honest. */
-function signalsFor(db, lead, now) {
-  const calls = db.prepare(`SELECT disposition, status, answered_at, ai_sentiment, started_at, mode FROM calls
-    WHERE lead_id = ? AND (disposition IS NOT NULL OR status IN ('completed','missed','busy','failed')) ORDER BY started_at DESC LIMIT 20`).all(lead.id);
+async function signalsFor(db, lead, now) {
+  const calls = (await db.prepare(`SELECT disposition, status, answered_at, ai_sentiment, started_at, mode FROM calls
+    WHERE lead_id = ? AND (disposition IS NOT NULL OR status IN ('completed','missed','busy','failed')) ORDER BY started_at DESC LIMIT 20`).all(lead.id));
   const last = calls.find(c => c.disposition);
   let unansweredInRow = 0;
   for (const c of calls) { if (c.answered_at || (c.disposition && !UNANSWERED.includes(c.disposition))) break; unansweredInRow++; }
   const moods = calls.filter(c => c.ai_sentiment).slice(0, 3).map(c => c.ai_sentiment);
   const connected = calls.filter(c => c.answered_at).length;
-  const fu = db.prepare(`SELECT scheduled_at FROM follow_ups WHERE lead_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1`).get(lead.id);
+  const fu = (await db.prepare(`SELECT scheduled_at FROM follow_ups WHERE lead_id = ? AND status = 'pending' ORDER BY scheduled_at LIMIT 1`).get(lead.id));
   return {
     lastDisposition: last?.disposition || null, lastCallAt: calls[0]?.started_at || null, lastByAria: Boolean(last?.mode?.startsWith('ai_')),
     unansweredInRow, recentMoods: moods, connectedCalls: connected, totalCalls: calls.length,
@@ -53,8 +53,8 @@ function signalsFor(db, lead, now) {
  * The recommendation for one lead row (from the leads table).
  * Returns { priority, score, urgency, nextAction, reasons: [{ text, points }], dataUsed, confidence, limitations }.
  */
-export function recommendLead(lead, { db = getDb(), now = Date.now() } = {}) {
-  const s = signalsFor(db, lead, now);
+export async function recommendLead(lead, { db = getDb(), now = Date.now() } = {}) {
+  const s = (await signalsFor(db, lead, now));
   const reasons = [];
   const add = (points, text) => reasons.push({ text, points });
 
@@ -118,20 +118,22 @@ export function recommendLead(lead, { db = getDb(), now = Date.now() } = {}) {
 }
 
 /** Recommendations for many visible leads, newest activity first. Only open leads. */
-export function recommendMany(leads, opts = {}) {
+export async function recommendMany(leads, opts = {}) {
   const db = getDb(); const now = Date.now();
-  return leads.map(l => ({ lead: l, rec: recommendLead(l, { db, now, ...opts }) }));
+  const out = [];
+  for (const l of leads) out.push({ lead: l, rec: await recommendLead(l, { db, now, ...opts }) });
+  return out;
 }
 
 /**
  * Accept the suggested priority, or keep / choose another one with a reason. Recorded either way.
  * `lead` must already be scope-checked by the caller.
  */
-export function decidePriority(user, lead, { decision, priority, reason }) {
+export async function decidePriority(user, lead, { decision, priority, reason }) {
   const db = getDb();
-  return tx(() => {
-    const fresh = db.prepare('SELECT * FROM leads WHERE id = ?').get(lead.id);
-    const rec = recommendLead(fresh, { db });
+  return (await tx(async () => {
+    const fresh = (await db.prepare('SELECT * FROM leads WHERE id = ?').get(lead.id));
+    const rec = (await recommendLead(fresh, { db }));
     if (rec.closed) throw httpError(409, 'Closed leads have no priority suggestion');
     const chosen = decision === 'accept' ? rec.priority : priority;
     if (!['hot', 'warm', 'cold'].includes(chosen)) throw httpError(400, 'Choose hot, warm or cold');
@@ -139,25 +141,25 @@ export function decidePriority(user, lead, { decision, priority, reason }) {
     if (decision === 'override' && chosen !== rec.priority && why.length < 5) throw httpError(400, 'Say why you are not following the suggestion');
     const kind = chosen === rec.priority ? 'accept' : 'override';
     const now = nowIso();
-    db.prepare(`INSERT INTO lead_priority_decisions (id, lead_id, branch_id, recommended, previous, chosen, decision, score, reasons, reason, rules_version, decided_by, created_at)
+    (await db.prepare(`INSERT INTO lead_priority_decisions (id, lead_id, branch_id, recommended, previous, chosen, decision, score, reasons, reason, rules_version, decided_by, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(newId(), fresh.id, fresh.branch_id, rec.priority, fresh.priority, chosen, kind, rec.score,
-      JSON.stringify(rec.reasons), why || null, RULES_VERSION, user.id, now);
+      JSON.stringify(rec.reasons), why || null, RULES_VERSION, user.id, now));
     if (chosen !== fresh.priority) {
-      db.prepare('UPDATE leads SET priority = ?, updated_at = ? WHERE id = ?').run(chosen, now, fresh.id);
-      addInteraction(db, {
+      (await db.prepare('UPDATE leads SET priority = ?, updated_at = ? WHERE id = ?').run(chosen, now, fresh.id));
+      (await addInteraction(db, {
         leadId: fresh.id, branchId: fresh.branch_id, employeeId: user.id, type: 'status_change',
         notes: `Priority changed from ${fresh.priority} to ${chosen} (${kind === 'accept' ? 'suggestion accepted' : `suggestion was ${rec.priority}: ${why}`})`,
-      });
+      }));
     }
     return { decision: kind, recommended: rec.priority, previous: fresh.priority, priority: chosen, score: rec.score };
-  });
+  }));
 }
 
 /** How suggestions are used and how each band converts afterwards, for the leads a viewer can see. */
-export function decisionStats(scopeSql, params) {
+export async function decisionStats(scopeSql, params) {
   const db = getDb();
-  const rows = db.prepare(`SELECT d.decision, d.recommended, d.chosen, l.status FROM lead_priority_decisions d JOIN leads l ON l.id = d.lead_id
-    WHERE ${scopeSql} AND d.created_at >= ?`).all(...params, new Date(Date.now() - 90 * DAY).toISOString());
+  const rows = (await db.prepare(`SELECT d.decision, d.recommended, d.chosen, l.status FROM lead_priority_decisions d JOIN leads l ON l.id = d.lead_id
+    WHERE ${scopeSql} AND d.created_at >= ?`).all(...params, new Date(Date.now() - 90 * DAY).toISOString()));
   const byBand = Object.fromEntries(['hot', 'warm', 'cold'].map(b => [b, { recommended: 0, converted: 0, lost: 0 }]));
   for (const r of rows) { const b = byBand[r.recommended]; if (!b) continue; b.recommended++; if (r.status === 'converted') b.converted++; if (['lost', 'dnd'].includes(r.status)) b.lost++; }
   const accepted = rows.filter(r => r.decision === 'accept').length;

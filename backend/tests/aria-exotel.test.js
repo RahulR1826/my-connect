@@ -7,9 +7,10 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-aria-exotel-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('aria-exotel');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = '';
@@ -61,10 +62,10 @@ before(async () => {
   await new Promise(r => server.once('listening', r));
   port = server.address().port;
   attachAriaStream(server, { deps });
-  const admin = q("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1").get();
-  updateTelephonyConfig(admin.id, { provider: 'exotel' });
+  const admin = (await q("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1").get());
+  (await updateTelephonyConfig(admin.id, { provider: 'exotel' }));
 });
-after(() => new Promise(r => server.close(r)));
+after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
 
 const LOUD = (() => { const b = Buffer.alloc(3200); for (let i = 0; i < 1600; i++) b.writeInt16LE(i % 2 ? 9000 : -9000, i * 2); return b; })();
 const QUIET = Buffer.alloc(3200);
@@ -86,8 +87,8 @@ function openStream({ auth = TOKEN } = {}) {
 const start = (s, sessionId, callSid = 'CA-live') => s.send({ event: 'start', sequence_number: 1, stream_sid: 'MZ1',
   start: { stream_sid: 'MZ1', call_sid: callSid, account_sid: 'acct-test', from: '+919811112222', to: '+914440002000', custom_parameters: { s: sessionId }, media_format: { encoding: 'raw', sample_rate: '16000', bit_rate: '128' } } });
 
-test('ARIA uses Exotel when Exotel is the live provider', () => {
-  assert.equal(ariaTransport(), 'exotel');
+test('ARIA uses Exotel when Exotel is the live provider', async () => {
+  assert.equal((await ariaTransport()), 'exotel');
 });
 
 test('audio chunks follow Exotel rules: at least 3200 bytes and a multiple of 320', () => {
@@ -108,7 +109,7 @@ test('outbound ARIA call asks Exotel to ring the customer and stream to our wss 
   assert.equal(u.pathname, '/api/telephony/exotel/stream');
   assert.equal(u.searchParams.get('sample-rate'), '16000');
   assert.equal(u.searchParams.get('s'), r.sessionId);
-  assert.equal(decodeURIComponent(u.password), TOKEN);
+  assert.equal(u.searchParams.get('t'), TOKEN); assert.equal(u.username, '', 'no credentials in the URL');
   assert.equal(getSessionMetadata(r.sessionId).transport, 'exotel');
   firstSession = r.sessionId;
 });
@@ -149,7 +150,7 @@ test('a full ARIA conversation over the stream: greet, listen, answer, hang up, 
 
   assert.ok(sent.some(x => x.path.endsWith('/Calls/CA-full/ActiveLegs.json')), 'asked Exotel for the live legs');
   assert.ok(sent.some(x => x.method === 'PUT' && x.form?.Action === 'hangup'), 'hung up the call');
-  const row = q('SELECT * FROM calls WHERE provider_call_id = ?').get(`aria:${sessionId}`);
+  const row = (await q('SELECT * FROM calls WHERE provider_call_id = ?').get(`aria:${sessionId}`));
   assert.ok(row, 'one CRM call');
   assert.equal(row.provider, 'exotel');
   assert.equal(row.mode, 'ai_campaign');
@@ -157,7 +158,7 @@ test('a full ARIA conversation over the stream: greet, listen, answer, hang up, 
   assert.equal(row.disposition, 'interested');
   const transcript = JSON.parse(row.ai_transcript);
   assert.ok(transcript.some(m => m.role === 'user' && /annual plan/.test(m.content)));
-  assert.equal(q('SELECT status FROM leads WHERE id = ?').get(row.lead_id).status, 'interested');
+  assert.equal((await q('SELECT status FROM leads WHERE id = ?').get(row.lead_id)).status, 'interested');
 });
 
 test('barge-in: the customer talks over ARIA and the queued audio is cleared', async () => {
@@ -170,7 +171,7 @@ test('barge-in: the customer talks over ARIA and the queued audio is cleared', a
   assert.equal(clear.stream_sid, 'MZ1');
   s.send({ event: 'stop', stream_sid: 'MZ1', stop: { call_sid: 'CA-barge', reason: 'callended' } });
   await new Promise(r => setTimeout(r, 150));
-  assert.ok(q('SELECT id FROM calls WHERE provider_call_id = ?').get(`aria:${sessionId}`), 'the caller hanging up still records the call');
+  assert.ok((await q('SELECT id FROM calls WHERE provider_call_id = ?').get(`aria:${sessionId}`)), 'the caller hanging up still records the call');
 });
 
 test('an unanswered ARIA call is closed by the Exotel status callback', async () => {
@@ -181,8 +182,11 @@ test('an unanswered ARIA call is closed by the Exotel status callback', async ()
   });
   assert.equal(res.status, 200);
   assert.equal((await res.json()).aria, true);
-  const row = q('SELECT * FROM calls WHERE provider_call_id = ?').get(`aria:${sessionId}`);
+  const row = (await q('SELECT * FROM calls WHERE provider_call_id = ?').get(`aria:${sessionId}`));
   assert.equal(row.status, 'busy');
   assert.equal(row.disposition, 'busy');
   assert.equal(getSessionMetadata(sessionId).finalized, true);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

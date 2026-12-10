@@ -20,11 +20,11 @@ bootstrap().then(async(app) => {
     startCampaignWorker();
     startCallbackWorker();
     setInterval(reconcilePhoneCalls, 5000).unref();
-    startExotelWorker(); // reconciles carrier calls and fetches provider recordings
+    void startExotelWorker().catch(e => logger.error(`Exotel worker failed to start: ${e.message}`)); // reconciles carrier calls and fetches provider recordings
     startRetentionJob(); // removes old recordings daily, only if the Super Admin turned it on
     startPushBridge(); // mobile app notifications (only when FCM is configured)
     setInterval(() => { remindFollowUps().catch(e => logger.warn(`Follow-up reminders failed: ${e.message}`)); }, 60 * 1000).unref();
-    setInterval(() => { try { markMissedFollowUps(); } catch (e) { logger.warn(`Follow-up sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
+    setInterval(async () => { try { (await markMissedFollowUps()); } catch (e) { logger.warn(`Follow-up sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
   });
   attachAriaStream(server); // ARIA voice over Exotel AgentStream (wss)
 

@@ -30,7 +30,7 @@ export default function PhoneCall() {
   const hangup=async()=>{setBusy(true);try{await hangupPhone(id);const {data}=await getPhoneSession(id);setSession(data);}catch(e){setError(e.response?.data?.error || e.message);}finally{setBusy(false);}};
   const reset=()=>{setId('');setSession(null);setError('');localStorage.removeItem('voiceiq.phoneSession');};
   return <div className="vi-page vi-phone-page space-y-6">
-    <div className="vi-page-heading"><div><div className="vi-eyebrow">ONE CALL. A NEW POSSIBILITY.</div><h1>Phone calls<span className="vi-heading-dot">.</span></h1><p>Give ARIA a contact. Stay close to the conversation.</p></div><span className={`vi-pill ${status?.ready?'vi-pill-green':'vi-pill-amber'}`}>{status?.ready?'Ready to connect':'Connection needs attention'}</span></div>
+    <div className="vi-page-heading"><div><div className="vi-eyebrow">ONE CALL. A NEW POSSIBILITY.</div><h1>Phone calls<span className="vi-heading-dot">.</span></h1><p>Give ARIA a contact. Stay close to the conversation.</p></div><span className={`vi-pill ${status?.ready?'vi-pill-green':'vi-pill-amber'}`}>{status?.ready?`Ready: ARIA via ${status?.ariaLine==='exotel'?'Exotel':'Twilio'}`:'Connection needs attention'}</span></div>
     <TeamFollowUps/>
     <CallbackQueue/>
     <div className="grid xl:grid-cols-3 gap-5">
@@ -40,7 +40,7 @@ export default function PhoneCall() {
           <label className="vi-field">Campaign knowledge<select value={campaignId} onChange={e=>setCampaignId(e.target.value)} disabled={active||busy}><option value="">NexusCall general demo</option>{campaigns.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><small>ARIA answers using the selected campaign's saved business details and FAQs.</small></label>
           <button disabled={!status?.ready || active || busy} className="btn-primary w-full justify-center disabled:opacity-50">{busy?<Loader2 size={16} className="animate-spin"/>:<PhoneIcon size={16}/>} Call now</button>
           <p className="text-xs text-slate-500">Twilio trial accounts can call verified recipients only. The trial announcement plays before ARIA.</p>
-          {!status?.ready && <p className="text-xs text-amber-700">Calling unavailable: configure Twilio and the public HTTPS tunnel, then restart the backend.</p>}
+          {!status?.ready && <p className="text-xs text-amber-700">Calling unavailable: ARIA's line ({status?.ariaLine==='exotel'?'Exotel Voicebot':'Twilio'}) is not set up. Check Central telephony, ARIA's phone line, and the public HTTPS URL.</p>}
         </form>
         <div className="card p-5 space-y-3"><h3 className="font-semibold">Call intelligence</h3>{[['Campaign',session?.context?.campaignName||'General demo'],['Model',meta.llmModel||'Waiting'],['Status',meta.phoneStatus || 'Ready'],['Intent',meta.intent || 'Unknown'],['Sentiment',meta.sentiment || 'Neutral'],['Stage',(meta.conversationStage || 'GREETING').replaceAll('_',' ')],['LLM latency',meta.lastLatencyMs!=null?`${meta.lastLatencyMs} ms`:'—'],['Duration',meta.duration!=null?`${meta.duration}s`:'Live']].map(([k,v])=><div key={k} className="flex justify-between text-sm gap-3"><span className="text-slate-500">{k}</span><span className="font-medium text-right">{v}</span></div>)}{meta.nextAction && <p className="border-t pt-3 text-sm text-primary-700">Next: {meta.nextAction}</p>}</div>
       </div>

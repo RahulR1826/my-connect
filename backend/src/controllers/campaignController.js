@@ -17,7 +17,7 @@ function validate(data) {
   if (data.startDate && !/^\d{4}-\d{2}-\d{2}$/.test(data.startDate)) throw Object.assign(new Error('Use YYYY-MM-DD for the start date'),{status:400});
   cleanPolicy(data);
 }
-async function decorate(c) { const contacts = await getContacts(c.id); return { ...c, ...await getCampaignProfile(c.id), speakingSpeed: c.speakingSpeed ?? c.speaking_speed, startDate: c.startDate ?? c.start_date, dailyLimit: c.dailyLimit ?? c.daily_limit, stats: contactStats(contacts), policy: await getPolicy(c.id), outcomes: campaignOutcomes(c.id), fromCrm: contacts.filter(x => x.leadId).length }; }
+async function decorate(c) { const contacts = await getContacts(c.id); return { ...c, ...await getCampaignProfile(c.id), speakingSpeed: c.speakingSpeed ?? c.speaking_speed, startDate: c.startDate ?? c.start_date, dailyLimit: c.dailyLimit ?? c.daily_limit, stats: contactStats(contacts), policy: await getPolicy(c.id), outcomes: (await campaignOutcomes(c.id)), fromCrm: contacts.filter(x => x.leadId).length }; }
 export const createCampaign = wrap(async (req,res) => {
   if (!req.body.name) return res.status(400).json({ error:'Campaign name is required' });
   validate(req.body);
@@ -47,7 +47,7 @@ export const uploadContacts = wrap(async (req,res) => {
 export const startCampaign = wrap(async (req,res) => {
   const c = await requireCampaign(req.params.id), contacts = await getContacts(c.id);
   if ((await getKillSwitch()).on) return res.status(423).json({error:'The ARIA kill switch is on. Turn it off before starting a campaign.'});
-  if (!ariaPhoneReady()) return res.status(503).json({error:'ARIA phone calling is not ready: set up Exotel (or Twilio) and a public HTTPS URL before starting a campaign'});
+  if (!(await ariaPhoneReady())) return res.status(503).json({error:'ARIA phone calling is not ready: set up Exotel (or Twilio) and a public HTTPS URL before starting a campaign'});
   if (!contacts.some(c => c.status === 'pending')) return res.status(409).json({error:'No pending contacts. Add CRM leads or import a CSV first.'});
   await updateCampaign(c.id,{status:'active'}); res.json({message:'Campaign started. Contacts will be called sequentially.'});
 });

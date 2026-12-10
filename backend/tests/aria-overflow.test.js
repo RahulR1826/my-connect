@@ -7,9 +7,10 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-aria-overflow-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('aria-overflow');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = '';
@@ -55,14 +56,14 @@ before(async () => {
   await new Promise(r => server.once('listening', r));
   port = server.address().port; base = `http://127.0.0.1:${port}`;
   attachAriaStream(server, { deps });
-  const admin = q("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1").get();
-  updateTelephonyConfig(admin.id, { provider: 'exotel' });
+  const admin = (await q("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1").get());
+  (await updateTelephonyConfig(admin.id, { provider: 'exotel' }));
   for (const [k, e] of Object.entries({ super: 'superadmin', chnAdmin: 'chennai.admin' })) {
     const r = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${e}@myconnect.demo`, password: DEMO_PASSWORD }) });
     tokens[k] = (await r.json()).token;
   }
 });
-after(() => { ov._resetOverflow(); return new Promise(r => server.close(r)); });
+after(() => { ov._resetOverflow(); return new Promise(r => { server.close(r); server.closeAllConnections(); }); });
 
 const api = async (who, route, { method = 'GET', body } = {}) => {
   const res = await fetch(`${base}/api${route}`, { method, headers: { Authorization: `Bearer ${tokens[who]}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -97,34 +98,34 @@ test('overflow settings: Super Admin only, validated, audited', async () => {
   assert.equal(r.data.settings.enabled, true);
   assert.equal(r.data.ready.ready, true);
   assert.equal(r.data.wouldTakeNow, true);
-  assert.ok(q("SELECT 1 FROM audit_events WHERE action = 'telephony.aria_overflow_changed'").get());
+  assert.ok((await q("SELECT 1 FROM audit_events WHERE action = 'telephony.aria_overflow_changed'").get()));
   const cfg = await api('super', '/telephony-config');
-  assert.match(cfg.data.config.exotel.webhookUrls.ariaStream, /^wss:\/\/aria:.+@myconnect\.example\.test\/api\/telephony\/exotel\/stream\?sample-rate=16000/);
+  assert.match(cfg.data.config.exotel.webhookUrls.ariaStream, /^wss:\/\/myconnect\.example\.test\/api\/telephony\/exotel\/stream\?sample-rate=16000&t=overflow-webhook-token-0123456789$/, 'host visible, token only in the query');
 });
 
 test('human routing keeps priority: with overflow on, an available employee is still rung first', async () => {
-  nobodyAvailable();
-  const emp = q("SELECT * FROM users WHERE role = 'employee' AND phone IS NOT NULL AND is_active = 1 LIMIT 1").get();
-  q("UPDATE users SET agent_status = 'available' WHERE id = ?").run(emp.id);
+  (await nobodyAvailable());
+  const emp = (await q("SELECT * FROM users WHERE role = 'employee' AND phone IS NOT NULL AND is_active = 1 LIMIT 1").get());
+  (await q("UPDATE users SET agent_status = 'available' WHERE id = ?").run(emp.id));
   const r = await hook('dial-whom', { CallSid: 'ov-human', CallFrom: '+919800000101' });
   assert.equal(r.status, 200);
   assert.ok(r.text.startsWith('+'), 'an employee number, not ARIA');
   const done = await hook('passthru', { CallSid: 'ov-human', DialCallStatus: 'completed', DialCallDuration: '40', DialWhomNumber: r.text });
   assert.equal(done.status, 200, 'answered by a person: no ARIA branch');
-  assert.equal(q("SELECT status FROM calls WHERE provider_call_id = 'ov-human'").get().status, 'completed');
+  assert.equal((await q("SELECT status FROM calls WHERE provider_call_id = 'ov-human'").get()).status, 'completed');
 });
 
 test('nobody answers: ARIA takes the call, links it to the human call and lead, and leaves a call-back follow-up', async () => {
-  nobodyAvailable();
-  const lead = q("SELECT * FROM leads WHERE status IN ('new','contacted') ORDER BY name LIMIT 1").get();
-  q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(lead.id);
+  (await nobodyAvailable());
+  const lead = (await q("SELECT * FROM leads WHERE status IN ('new','contacted') ORDER BY name LIMIT 1").get());
+  (await q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(lead.id));
   assert.equal((await hook('dial-whom', { CallSid: 'ov-aria', CallFrom: lead.phone })).text, '', 'no employee to ring');
   const p = await hook('passthru', { CallSid: 'ov-aria', DialCallStatus: 'no-answer' });
   assert.equal(p.status, 302, 'the flow takes the ARIA branch');
-  const human = q("SELECT * FROM calls WHERE provider_call_id = 'ov-aria'").get();
+  const human = (await q("SELECT * FROM calls WHERE provider_call_id = 'ov-aria'").get());
   assert.equal(human.status, 'missed');
   assert.equal(human.end_reason, 'overflow_aria');
-  assert.equal(openFollowUps(lead.id).length, 0, 'ARIA has the caller: no duplicate missed-call follow-up yet');
+  assert.equal((await openFollowUps(lead.id)).length, 0, 'ARIA has the caller: no duplicate missed-call follow-up yet');
 
   // Exotel's Voicebot applet opens the stream for the same CallSid.
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/telephony/exotel/stream?sample-rate=16000`, { headers: { Authorization: `Basic ${Buffer.from(`aria:${TOKEN}`).toString('base64')}` } });
@@ -146,53 +147,56 @@ test('nobody answers: ARIA takes the call, links it to the human call and lead, 
   send({ event: 'stop', stream_sid: 'MZov', stop: { call_sid: 'ov-aria', reason: 'callended' } });
   await closed; await new Promise(r => setTimeout(r, 200));
 
-  const ai = q("SELECT * FROM calls WHERE mode = 'ai_overflow' AND parent_call_id = ?").get(human.id);
+  const ai = (await q("SELECT * FROM calls WHERE mode = 'ai_overflow' AND parent_call_id = ?").get(human.id));
   assert.ok(ai, 'one ARIA overflow call linked to the human call');
   assert.equal(ai.direction, 'inbound');
   assert.equal(ai.provider, 'exotel');
   assert.equal(ai.lead_id, lead.id);
   assert.equal(ai.disposition, null, 'unclear outcome is left for a person');
   assert.ok(JSON.parse(ai.ai_transcript).some(m => /delivery to my area/.test(m.content)));
-  const fu = openFollowUps(lead.id);
+  const fu = (await openFollowUps(lead.id));
   assert.equal(fu.length, 1, 'exactly one call-back follow-up');
   assert.match(fu[0].purpose, /missed call answered by ARIA/);
   assert.equal(ov.activeOverflowCount(), 0, 'ARIA slot released');
-  assert.ok(q("SELECT 1 FROM lead_interactions WHERE lead_id = ? AND type = 'ai_call' AND call_id = ?").get(lead.id, ai.id));
+  assert.ok((await q("SELECT 1 FROM lead_interactions WHERE lead_id = ? AND type = 'ai_call' AND call_id = ?").get(lead.id, ai.id)));
 });
 
 test('overflow off: the caller gets the normal missed call and one follow-up (200, no ARIA branch)', async () => {
   await api('super', '/telephony-config/aria-overflow', { method: 'PUT', body: { enabled: false } });
-  nobodyAvailable();
-  const lead = q("SELECT * FROM leads WHERE status IN ('new','contacted') ORDER BY name LIMIT 1 OFFSET 1").get();
-  q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(lead.id);
+  (await nobodyAvailable());
+  const lead = (await q("SELECT * FROM leads WHERE status IN ('new','contacted') ORDER BY name LIMIT 1 OFFSET 1").get());
+  (await q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(lead.id));
   await hook('dial-whom', { CallSid: 'ov-off', CallFrom: lead.phone });
   const p = await hook('passthru', { CallSid: 'ov-off', DialCallStatus: 'no-answer' });
   assert.equal(p.status, 200);
-  const c = q("SELECT * FROM calls WHERE provider_call_id = 'ov-off'").get();
+  const c = (await q("SELECT * FROM calls WHERE provider_call_id = 'ov-off'").get());
   assert.equal(c.status, 'missed');
   assert.notEqual(c.end_reason, 'overflow_aria');
-  assert.equal(openFollowUps(lead.id).length, 1);
+  assert.equal((await openFollowUps(lead.id)).length, 1);
 });
 
 test('ARIA never connects: after the timeout the caller falls back to the missed-call follow-up', async () => {
   await api('super', '/telephony-config/aria-overflow', { method: 'PUT', body: { enabled: true } });
-  nobodyAvailable();
-  const lead = q("SELECT * FROM leads WHERE status IN ('new','contacted') ORDER BY name LIMIT 1 OFFSET 2").get();
-  q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(lead.id);
+  (await nobodyAvailable());
+  const lead = (await q("SELECT * FROM leads WHERE status IN ('new','contacted') ORDER BY name LIMIT 1 OFFSET 2").get());
+  (await q("UPDATE follow_ups SET status = 'canceled' WHERE lead_id = ? AND status = 'pending'").run(lead.id));
   await hook('dial-whom', { CallSid: 'ov-lost', CallFrom: lead.phone });
   assert.equal((await hook('passthru', { CallSid: 'ov-lost', DialCallStatus: 'no-answer' })).status, 302);
-  assert.equal(openFollowUps(lead.id).length, 0);
+  assert.equal((await openFollowUps(lead.id)).length, 0);
   await new Promise(r => setTimeout(r, 1300));
-  const c = q("SELECT * FROM calls WHERE provider_call_id = 'ov-lost'").get();
+  const c = (await q("SELECT * FROM calls WHERE provider_call_id = 'ov-lost'").get());
   assert.equal(c.status, 'missed');
   assert.equal(c.end_reason, 'overflow_failed');
-  assert.equal(openFollowUps(lead.id).length, 1, 'not silently dropped');
+  assert.equal((await openFollowUps(lead.id)).length, 1, 'not silently dropped');
   assert.equal(ov.activeOverflowCount(), 0);
 });
 
 test('a caller who hangs up before anyone answers is not sent to ARIA', async () => {
-  nobodyAvailable();
+  (await nobodyAvailable());
   await hook('dial-whom', { CallSid: 'ov-gone', CallFrom: '+919800000202' });
   assert.equal((await hook('passthru', { CallSid: 'ov-gone', DialCallStatus: 'canceled' })).status, 200);
-  assert.notEqual(q("SELECT end_reason FROM calls WHERE provider_call_id = 'ov-gone'").get().end_reason, 'overflow_aria');
+  assert.notEqual((await q("SELECT end_reason FROM calls WHERE provider_call_id = 'ov-gone'").get()).end_reason, 'overflow_aria');
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

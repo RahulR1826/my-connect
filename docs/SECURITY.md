@@ -17,6 +17,15 @@
 | Body size | JSON 200 kB (12 MB only under `/api/voice/`), forms 64 kB |
 | Uploads | Audio recordings checked by magic bytes (WebM, Ogg, MP4, WAV, MP3) |
 
+## Data at rest and in transit
+
+| Store | Protection |
+|---|---|
+| MySQL 8 | TLS to remote servers (`?ssl=true`, certificate verified). Local servers only may use RSA key exchange for login. Strict SQL mode; every query parameterised. Encryption at rest is the database host's setting (on by default on RDS, Cloud SQL, Aiven). |
+| Recordings (S3-compatible) | Private bucket, no public ACLs, no pre-signed links: audio streams through the API after the role and branch checks, and each play is audited. Server-side encryption (`AES256` by default on AWS, `aws:kms` with `S3_SSE`). Object keys are validated plain names (no paths). |
+| Redis | Rate-limit counters and short-lived cache only; no passwords, tokens or recordings. Use `rediss://` (TLS) and a password off the local network. |
+| Backups | `mysqldump` output contains personal data: store encrypted, off the server. The dump password is passed by environment, not on the command line. |
+
 ## Provider secrets
 
 - Saved from the settings page: encrypted with AES-256-GCM, key derived from `TELEPHONY_ENCRYPTION_KEY`. Without the key the server refuses to store secrets.

@@ -6,9 +6,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-mobile-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('mobile');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -54,7 +55,7 @@ before(async () => {
   });
   push.startPushBridge();
 });
-after(() => new Promise(r => server.close(r)));
+after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
 
 test('the app signs in with a bearer token and registers its device for that session only', async () => {
   const { token, user } = await login('priya');
@@ -64,7 +65,7 @@ test('the app signs in with a bearer token and registers its device for that ses
   assert.equal((await req(token, '/auth/me/devices', { method: 'POST', body: { token: device(1), platform: 'windows' } })).status, 400);
   const r = await req(token, '/auth/me/devices', { method: 'POST', body: { token: device(1), platform: 'android', appVersion: '1.0.0' } });
   assert.equal(r.status, 201); assert.equal(r.data.pushEnabled, true);
-  assert.equal(q('SELECT user_id FROM push_devices WHERE token = ?').get(device(1)).user_id, user.id);
+  assert.equal((await q('SELECT user_id FROM push_devices WHERE token = ?').get(device(1))).user_id, user.id);
   assert.equal((await fetch(`${base}/auth/me/devices`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: device(9), platform: 'android' }) })).status, 401);
 });
 
@@ -89,9 +90,9 @@ test('assigning leads notifies the assignee with a count; signing out stops noti
   const { token: ptoken, user: priya } = await login('priya');
   await req(ptoken, '/auth/me/devices', { method: 'POST', body: { token: device(3), platform: 'android' } });
   const admin = await login('chennai.admin');
-  const chn = q("SELECT id FROM branches WHERE code = 'CHN-01'").get().id;
+  const chn = (await q("SELECT id FROM branches WHERE code = 'CHN-01'").get()).id;
   const ids = [newId(), newId()];
-  for (const [i, id] of ids.entries()) q(`INSERT INTO leads (id, branch_id, name, phone, source, status, priority) VALUES (?, ?, ?, ?, 'manual', 'new', 'warm')`).run(id, chn, `Mobile lead ${i}`, `+9193000000${i}${Date.now() % 100}`);
+  for (const [i, id] of ids.entries()) (await q(`INSERT INTO leads (id, branch_id, name, phone, source, status, priority) VALUES (?, ?, ?, ?, 'manual', 'new', 'warm')`).run(id, chn, `Mobile lead ${i}`, `+9193000000${i}${Date.now() % 100}`));
   sent.length = 0;
   const r = await req(admin.token, '/leads/assign', { method: 'POST', body: { leadIds: ids, assigneeId: priya.id } });
   assert.equal(r.status, 200);
@@ -101,7 +102,7 @@ test('assigning leads notifies the assignee with a count; signing out stops noti
   assert.equal(note.message.notification.body, '2 leads were assigned to you.');
 
   assert.equal((await req(ptoken, '/auth/logout', { method: 'POST' })).status, 200);
-  assert.equal(q('SELECT COUNT(*) n FROM push_devices WHERE token = ?').get(device(3)).n, 0);
+  assert.equal((await q('SELECT COUNT(*) n FROM push_devices WHERE token = ?').get(device(3))).n, 0);
   sent.length = 0;
   hub.toUser(priya.id, 'call:incoming', { call: { id: newId() } });
   await settle();
@@ -111,31 +112,31 @@ test('assigning leads notifies the assignee with a count; signing out stops noti
 test('no push to a deactivated account or an expired session, and dead tokens are removed', async () => {
   const { token, user } = await login('chennai.tl');
   await req(token, '/auth/me/devices', { method: 'POST', body: { token: device(4), platform: 'ios' } });
-  q('UPDATE users SET is_active = 0 WHERE id = ?').run(user.id);
+  (await q('UPDATE users SET is_active = 0 WHERE id = ?').run(user.id));
   sent.length = 0;
   assert.equal((await push.notifyUser(user.id, 'follow_up_due', { leadId: 'x' })).sent, 0);
-  q('UPDATE users SET is_active = 1 WHERE id = ?').run(user.id);
-  q('UPDATE auth_sessions SET expires_at = 1 WHERE user_id = ?').run(user.id);
+  (await q('UPDATE users SET is_active = 1 WHERE id = ?').run(user.id));
+  (await q('UPDATE auth_sessions SET expires_at = 1 WHERE user_id = ?').run(user.id));
   assert.equal((await push.notifyUser(user.id, 'follow_up_due', { leadId: 'x' })).sent, 0);
 
   const fresh = await login('chennai.tl');
   await req(fresh.token, '/auth/me/devices', { method: 'POST', body: { token: device(5), platform: 'android' } });
   dead.add(device(5));
   await push.notifyUser(user.id, 'follow_up_due', { leadId: 'x' });
-  assert.equal(q('SELECT COUNT(*) n FROM push_devices WHERE token = ?').get(device(5)).n, 0);
+  assert.equal((await q('SELECT COUNT(*) n FROM push_devices WHERE token = ?').get(device(5))).n, 0);
 });
 
 test('a follow-up due soon is reminded once, to its owner, and never for a Do Not Call lead', async () => {
   const { token, user } = await login('arjun');
   await req(token, '/auth/me/devices', { method: 'POST', body: { token: device(6), platform: 'android' } });
-  const chn = q("SELECT id FROM branches WHERE code = 'CHN-01'").get().id;
-  const mk = status => {
+  const chn = (await q("SELECT id FROM branches WHERE code = 'CHN-01'").get()).id;
+  const mk = async status => {
     const lead = newId(); const fu = newId();
-    q(`INSERT INTO leads (id, branch_id, assigned_to, name, phone, source, status, priority) VALUES (?, ?, ?, 'Reminder lead', ?, 'manual', ?, 'warm')`).run(lead, chn, user.id, `+91940000${String(Math.random()).slice(2, 6)}`, status);
-    q(`INSERT INTO follow_ups (id, lead_id, branch_id, employee_id, scheduled_at, purpose, created_at) VALUES (?, ?, ?, ?, ?, 'test', ?)`).run(fu, lead, chn, user.id, new Date(Date.now() + 5 * 60000).toISOString(), new Date().toISOString());
+    (await q(`INSERT INTO leads (id, branch_id, assigned_to, name, phone, source, status, priority) VALUES (?, ?, ?, 'Reminder lead', ?, 'manual', ?, 'warm')`).run(lead, chn, user.id, `+91940000${String(Math.random()).slice(2, 6)}`, status));
+    (await q(`INSERT INTO follow_ups (id, lead_id, branch_id, employee_id, scheduled_at, purpose, created_at) VALUES (?, ?, ?, ?, ?, 'test', ?)`).run(fu, lead, chn, user.id, new Date(Date.now() + 5 * 60000).toISOString(), new Date().toISOString()));
     return fu;
   };
-  const due = mk('follow_up'); const blocked = mk('dnd');
+  const due = (await mk('follow_up')); const blocked = (await mk('dnd'));
   sent.length = 0;
   await push.remindFollowUps();
   await push.remindFollowUps();
@@ -154,3 +155,6 @@ test('the mobile app sees exactly what the web app sees: same scope rules over b
   const sp = await req(token, '/calls/softphone');
   assert.equal(sp.status, 200); assert.ok('pending' in sp.data && 'provider' in sp.data);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

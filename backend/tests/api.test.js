@@ -4,9 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHmac } from 'node:crypto';
 import axios from 'axios';
+import { useTestDatabase } from './helpers/testDb.js';
 
 // No .env, real credentials, production database, provider spending or phone calls.
-process.env.DATABASE_PATH=path.join(mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'voiceiq-test-')),'test.db');
+const TEST_DB = useTestDatabase('api');
 process.env.FIREBASE_ENABLED='false';
 // These legacy campaign tests run at any hour; the 9 am to 9 pm default window has its own tests (campaign-crm).
 process.env.ARIA_CALLING_START='00:00';process.env.ARIA_CALLING_END='23:59';process.env.LLM_API_KEY='';process.env.ELEVEN_API_KEY='';
@@ -53,7 +54,7 @@ try{
   await test('Workspace API rejects unauthenticated requests',()=>request('/campaign',undefined,401));
   await test('Super Admin sign-in creates a persistent session without exposing password hashes',async()=>{const r=await request('/auth/login',{email:'superadmin@myconnect.demo',password:'Demo@1234'});assert.equal(r.user.role,'super_admin');assert.equal(r.user.passwordHash,undefined);assert.ok(cookie);assert.equal((await request('/auth/me')).user.name,'Arvind Kumar');});
   await test('Wrong passwords fail',async()=>{const saved=cookie;await request('/auth/login',{email:'superadmin@myconnect.demo',password:'wrong-password'},401);cookie=saved;});
-  await test('Health reports local SQLite and unconfigured services',async()=>{const h=await request('/health');assert.equal(h.status,'ok');assert.equal(h.services.database.mode,'sqlite');assert.equal(h.services.llm.configured,false);});
+  await test('Health reports the MySQL database and unconfigured services',async()=>{const h=await request('/health');assert.equal(h.status,'ok');assert.equal(h.services.database.mode,'mysql');assert.equal(h.services.llm.configured,false);});
   await test('Unconfigured phone dialing is rejected',async()=>{await request('/twilio/call',{phone:'8148645121'},503);assert.equal((await request('/twilio/status')).ready,false);});
   await test('Unconfigured Asterisk fails cleanly',()=>request('/telephony/dial',{endpoint:'PJSIP/1001'},503));
   await test('Start browser session with personalized greeting',async()=>{session=await request('/call/start',{customerInfo:{name:'Rahul',company:'Demo Labs'}});assert.match(session.greeting,/Aria/i);assert.equal(session.audio,null);});
@@ -89,7 +90,7 @@ try{
   await test('Feedback is persisted and input is validated',async()=>{await request('/feedback',{name:'Judge',text:'Clear demo',stars:5},201);const reviews=await request('/feedback');assert.equal(reviews.length,1);assert.equal(reviews[0].name,'Judge');await request('/feedback',{name:'Bad',text:'No rating',stars:0},400);});
   await test('Hydration restores full transcript after memory loss',async()=>{const before=memory.getHistory(first.sessionId);await memory.flushSession(first.sessionId);memory.clearSession(first.sessionId);await memory.restoreSessions();assert.deepEqual(memory.getHistory(first.sessionId),before);});
   await test('Analytics and CSV source include failed and phone outcomes',async()=>{const a=await request('/analytics');assert.ok(a.completedCalls>=2);assert.ok(a.failedCalls>=2);assert.ok(a.conversionRate>=0&&a.conversionRate<=100);assert.ok((await request('/analytics/calls')).some(c=>c.customerPhone==='+918148645121'));});
-  await test('Consolidated campaign business fields survive SQLite storage',async()=>{const c=await request('/campaign',{name:'Custom business',businessName:'Orbit Music',product:'Music lessons',offer:'Free introductory lesson',adminName:'Rahul',objective:'Understand interest in lessons'},201);const d=await request(`/campaign/${c.id}`);assert.equal(d.businessName,'Orbit Music');assert.equal(d.product,'Music lessons');assert.equal(d.offer,'Free introductory lesson');const {generateOpeningGreeting}=await import('../src/services/conversationService.js');assert.match(await generateOpeningGreeting({businessName:d.businessName,customerName:'Alex'}),/Orbit Music/);});
+  await test('Consolidated campaign business fields survive database storage',async()=>{const c=await request('/campaign',{name:'Custom business',businessName:'Orbit Music',product:'Music lessons',offer:'Free introductory lesson',adminName:'Rahul',objective:'Understand interest in lessons'},201);const d=await request(`/campaign/${c.id}`);assert.equal(d.businessName,'Orbit Music');assert.equal(d.product,'Music lessons');assert.equal(d.offer,'Free introductory lesson');const {generateOpeningGreeting}=await import('../src/services/conversationService.js');assert.match(await generateOpeningGreeting({businessName:d.businessName,customerName:'Alex'}),/Orbit Music/);});
   await test('Logout revokes the session and login restores access',async()=>{const oldCookie=cookie;await request('/auth/logout',{});await request('/campaign',undefined,401);cookie=oldCookie;await request('/campaign',undefined,401);await request('/auth/login',{email:'superadmin@myconnect.demo',password:'Demo@1234'});assert.equal((await request('/auth/me')).user.name,'Arvind Kumar');});
   await test('Unavailable model never invents custom business pricing',async()=>{const {processCustomerMessage}=await import('../src/services/conversationService.js');const result=await processCustomerMessage('custom-test','What is your price?',[],{businessName:'Orbit Music',productInfo:'Music lessons'});assert.equal(result.intent,'Unknown');assert.doesNotMatch(result.reply,/NexusCall|ninety-nine|fourteen-day/i);});
 
@@ -305,5 +306,6 @@ try{
   await test('Missing customer preferences are not treated as business knowledge gaps',()=>withModel(async()=>{let attempts=0;llmHandler=()=>mockResponse(++attempts===1?answer('I do not have that information.',{knowledgeGap:'Ask about current interests or setup'}):answer('The demo list contains four consoles.',{knowledgeGap:null}));const r=await processCustomerMessage('false-gap','How many demo consoles are listed?',[],{businessName:'Test shop'});assert.equal(attempts,2);assert.match(r.reply,/four consoles/);}));
 
 }finally{await new Promise(resolve=>server.close(resolve));}
-console.log(`\n${passed} passed, ${failed} failed. Test DB: ${process.env.DATABASE_PATH}`);
+console.log(`\n${passed} passed, ${failed} failed. Test DB: ${TEST_DB}`);
+await (await import('../src/db/index.js')).closeDb();
 if(failed)process.exitCode=1;

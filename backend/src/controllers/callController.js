@@ -190,10 +190,10 @@ export const getSummary = async (req, res, next) => {
     }
 
     // A browser ARIA session with a real phone number is recorded in the CRM like any other call.
-    recordAriaCallSafely({ sessionId, channel: 'web', status: 'completed', durationSec: duration, startedAt: metadata.startTime,
+    (await recordAriaCallSafely({ sessionId, channel: 'web', status: 'completed', durationSec: duration, startedAt: metadata.startTime,
       customerPhone: context.customerPhone, customerName: context.customerName, customerCompany: context.customerCompany, leadId: context.leadId,
       campaignId: context.campaignId, campaignName: context.campaignName, intent: metadata.intent, sentiment: metadata.sentiment, summary, transcript: history,
-      callbackDueAt: metadata.callbackDueAt, callbackReason: context.callbackReason });
+      callbackDueAt: metadata.callbackDueAt, callbackReason: context.callbackReason }));
     logger.info(`Call completed: ${sessionId} | Duration: ${duration}s | Intent: ${metadata.intent}`);
 
     res.json({

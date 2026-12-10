@@ -3,8 +3,11 @@ export const errorHandler = (err, req, res, next) => {
     const message = err.code === 'LIMIT_FILE_SIZE' ? 'The file must be under 5 MB' : `Upload failed: ${err.message}`;
     return res.status(400).json({ error: message, code: 'UPLOAD_ERROR' });
   }
-  if (err.code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+  if (err.sqliteCode === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
     return res.status(400).json({ error: 'A referenced record does not exist', code: 'BAD_REFERENCE' });
+  }
+  if (err.sqliteCode === 'SQLITE_CONSTRAINT_UNIQUE') {
+    return res.status(409).json({ error: 'That record already exists', code: 'DUPLICATE' });
   }
   const explicit = Boolean(err.status || err.statusCode);
   const status = err.status || err.statusCode || 500;

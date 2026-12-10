@@ -7,9 +7,10 @@ import { mkdtempSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { io as connect } from 'socket.io-client';
+import { useTestDatabase } from './helpers/testDb.js';
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'myconnect-calls-'));
-process.env.DATABASE_PATH = path.join(tmp, 'test.db');
+useTestDatabase('calling');
 process.env.RECORDINGS_DIR = path.join(tmp, 'recordings');
 process.env.FIREBASE_ENABLED = 'false';
 process.env.LLM_API_KEY = ''; process.env.ELEVEN_API_KEY = '';
@@ -77,7 +78,7 @@ async function handset(phone, anyNumber = false) {
   return s;
 }
 const closeAll = list => list.forEach(s => s.close());
-const status = who => q('SELECT agent_status FROM users WHERE id = ?').get(users[who].id).agent_status;
+const status = async who => (await q('SELECT agent_status FROM users WHERE id = ?').get(users[who].id)).agent_status;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const openLeadOf = who => q(`SELECT * FROM leads WHERE assigned_to = ? AND status IN ('new','contacted','interested','follow_up') ORDER BY name LIMIT 1`).get(users[who].id);
 
@@ -97,7 +98,7 @@ before(async () => {
 
 after(async () => {
   closeAll(sockets);
-  await new Promise(r => server.close(r));
+  await new Promise(r => { server.close(r); server.closeAllConnections(); });
   process.exit(0); // socket.io keeps handles alive
 });
 
@@ -126,13 +127,13 @@ test('outbound click-to-call uses the central outgoing number and ends in a mand
   const priya = await agent('priya');
   const phone = await handset('+919000000001', true);
   assert.equal((await as('priya').put('/auth/me/agent-status', { status: 'available' })).status, 200);
-  const lead = openLeadOf('priya');
+  const lead = (await openLeadOf('priya'));
 
   const ringing = next(phone, 'call:incoming');
   const dial = await as('priya').post('/calls/dial', { leadId: lead.id, socketId: priya.socketId });
   assert.equal(dial.status, 201, JSON.stringify(dial.data));
   assert.equal(dial.data.call.centralNumber, CENTRAL_NUMBERS.outgoingNumber);
-  assert.equal(status('priya'), 'ringing');
+  assert.equal((await status('priya')), 'ringing');
   const inc = await ringing;
   assert.equal(inc.from, CENTRAL_NUMBERS.outgoingNumber, 'customer sees the central outgoing number as caller ID');
 
@@ -140,7 +141,7 @@ test('outbound click-to-call uses the central outgoing number and ends in a mand
   assert.equal((await emit(phone, 'customer:answer', { callId: inc.callId })).ok, true);
   const c = await connected;
   assert.equal(c.socketId, priya.socketId);
-  assert.equal(status('priya'), 'on_call');
+  assert.equal((await status('priya')), 'on_call');
   await wait(1100); // a call that lasts at least a second
 
   const ended = next(priya, 'call:ended');
@@ -150,7 +151,7 @@ test('outbound click-to-call uses the central outgoing number and ends in a mand
   assert.equal(e.call.status, 'completed');
   assert.equal(e.call.dispositionStatus, 'awaiting_disposition');
   assert.ok(e.call.durationSec >= 1);
-  assert.equal(status('priya'), 'wrap_up');
+  assert.equal((await status('priya')), 'wrap_up');
   recordedCallId = inc.callId;
 
   // Rule 8: nothing else happens until the disposition is filed — and it survives a reload.
@@ -172,15 +173,15 @@ test('outbound click-to-call uses the central outgoing number and ends in a mand
   assert.equal(d.data.remaining, 0);
 
   // Rule 9: the CRM now has the outcome.
-  const after = q('SELECT * FROM leads WHERE id = ?').get(lead.id);
+  const after = (await q('SELECT * FROM leads WHERE id = ?').get(lead.id));
   assert.equal(after.status, nextStatus(lead.status));
   assert.ok(after.last_call_at);
-  const interaction = q(`SELECT * FROM lead_interactions WHERE call_id = ? AND type = 'outbound_call'`).get(inc.callId);
+  const interaction = (await q(`SELECT * FROM lead_interactions WHERE call_id = ? AND type = 'outbound_call'`).get(inc.callId));
   assert.equal(interaction.disposition, 'callback_requested');
   assert.equal(interaction.notes, 'Wants pricing on Friday');
-  const fu = q('SELECT * FROM follow_ups WHERE id = ?').get(d.data.followUpId);
+  const fu = (await q('SELECT * FROM follow_ups WHERE id = ?').get(d.data.followUpId));
   assert.equal(fu.status, 'pending'); assert.equal(fu.employee_id, users.priya.id); assert.equal(fu.call_id, inc.callId);
-  assert.equal(status('priya'), 'available');
+  assert.equal((await status('priya')), 'available');
   assert.equal((await as('priya').post(`/calls/${inc.callId}/disposition`, { disposition: 'interested' })).status, 409);
   closeAll([priya, phone]);
   await wait(300);
@@ -200,7 +201,7 @@ test('recordings: saved automatically, playable only by administrators of the br
   assert.equal((await as('chnTl').get(`/calls/${recordedCallId}/recording`)).status, 403, 'team leaders are not administrators');
   assert.equal((await as('priya').get(`/calls/${recordedCallId}`)).data.call.recording, undefined);
   assert.equal((await as('priya').get('/recordings')).status, 403);
-  assert.ok(q(`SELECT 1 FROM audit_events WHERE action = 'recording.denied' AND entity_id = ? AND actor_id = ?`).get(recordedCallId, users.priya.id));
+  assert.ok((await q(`SELECT 1 FROM audit_events WHERE action = 'recording.denied' AND entity_id = ? AND actor_id = ?`).get(recordedCallId, users.priya.id)));
 
   // Rule 7 + 10: the Chennai admin can play it; Bengaluru's admin can't even find it.
   assert.equal((await as('blrAdmin').get(`/calls/${recordedCallId}/recording`)).status, 404);
@@ -209,7 +210,7 @@ test('recordings: saved automatically, playable only by administrators of the br
   assert.equal(play.headers.get('content-type'), 'audio/webm');
   assert.equal(play.data.length, 2048);
   assert.equal((await as('super').get(`/calls/${recordedCallId}/recording`)).status, 200);
-  assert.ok(q(`SELECT 1 FROM audit_events WHERE action = 'recording.played' AND entity_id = ? AND actor_id = ?`).get(recordedCallId, users.chnAdmin.id));
+  assert.ok((await q(`SELECT 1 FROM audit_events WHERE action = 'recording.played' AND entity_id = ? AND actor_id = ?`).get(recordedCallId, users.chnAdmin.id)));
   const vault = await as('chnAdmin').get('/recordings');
   assert.ok(vault.data.items.some(c => c.id === recordedCallId && c.recording?.sizeBytes === 2048));
   assert.equal((await as('blrAdmin').get('/recordings')).data.items.some(c => c.id === recordedCallId), false);
@@ -229,7 +230,7 @@ test('inbound: extension routing, reject falls back to round-robin, cold transfe
   const ring1 = await arjunRings;
   assert.equal(ring1.call.dialedExtension, users.arjun.extension);
   assert.equal(ring1.call.centralNumber, CENTRAL_NUMBERS.incomingNumber);
-  assert.equal(status('arjun'), 'ringing');
+  assert.equal((await status('arjun')), 'ringing');
 
   // Arjun declines → the next available Chennai agent (Priya) rings, never Bengaluru's Rohan.
   let rohanRang = false; rohan.on('call:incoming', () => { rohanRang = true; });
@@ -237,7 +238,7 @@ test('inbound: extension routing, reject falls back to round-robin, cold transfe
   await emit(arjun, 'call:reject', { callId: dialed.callId });
   const ring2 = await priyaRings;
   assert.equal(ring2.call.id, dialed.callId);
-  assert.equal(status('arjun'), 'available');
+  assert.equal((await status('arjun')), 'available');
 
   const phoneConnected = next(phone, 'call:connected');
   assert.equal((await emit(priya, 'call:accept', { callId: dialed.callId })).ok, true);
@@ -273,12 +274,12 @@ test('inbound: extension routing, reject falls back to round-robin, cold transfe
   assert.equal((await as('priya').post(`/calls/${dialed.callId}/disposition`, { disposition: 'information_shared', leadName: 'Walk-in caller' })).status, 200);
   const d2 = await as('arjun').post(`/calls/${t.data.callId}/disposition`, { disposition: 'interested' });
   assert.equal(d2.status, 200);
-  const lead = q('SELECT * FROM leads WHERE phone = ?').get('+919000000002');
+  const lead = (await q('SELECT * FROM leads WHERE phone = ?').get('+919000000002'));
   assert.equal(lead.branch_id, users.priya.branchId);
   assert.equal(lead.source, 'inbound_call');
   assert.equal(lead.name, 'Walk-in caller');
   assert.equal(lead.status, 'interested');
-  assert.equal(q('SELECT COUNT(*) AS n FROM lead_interactions WHERE lead_id = ? AND type = ?').get(lead.id, 'transfer').n, 0, 'transfer logged before the lead existed');
+  assert.equal((await q('SELECT COUNT(*) AS n FROM lead_interactions WHERE lead_id = ? AND type = ?').get(lead.id, 'transfer')).n, 0, 'transfer logged before the lead existed');
   closeAll([priya, arjun, rohan, phone]);
   await wait(300);
 });
@@ -292,11 +293,11 @@ test('inbound with nobody available becomes a missed call with an automatic call
   assert.equal(r.ok, true);
   const e = await ended;
   assert.equal(e.reason, 'missed');
-  const callRow = q('SELECT * FROM calls WHERE id = ?').get(r.callId);
+  const callRow = (await q('SELECT * FROM calls WHERE id = ?').get(r.callId));
   assert.equal(callRow.status, 'missed');
   assert.equal(callRow.disposition_status, 'not_required');
   assert.equal(callRow.employee_id, users.priya.id, 'missed call belongs to the extension the caller asked for');
-  const fu = q('SELECT * FROM follow_ups WHERE call_id = ?').get(r.callId);
+  const fu = (await q('SELECT * FROM follow_ups WHERE call_id = ?').get(r.callId));
   assert.equal(fu.employee_id, users.priya.id);
   assert.equal(fu.status, 'pending');
   assert.match(fu.purpose, /missed/i);
@@ -318,7 +319,7 @@ test('a page reload mid-call ends the call into wrap-up; the disposition is stil
   const phoneEnded = next(phone, 'call:ended');
   priya.close();
   await phoneEnded;
-  assert.equal(status('priya'), 'wrap_up');
+  assert.equal((await status('priya')), 'wrap_up');
   const priya2 = await agent('priya');
   const sp = await as('priya').get('/calls/softphone');
   assert.equal(sp.data.live, null);
@@ -346,12 +347,12 @@ test('unanswered outbound call times out to "no answer" and still requires a dis
 
 test('guards: DND leads, softphone required, supervisors-only live board, branch-scoped call log', async () => {
   const priya = await agent('priya');
-  const dnd = q(`SELECT * FROM leads WHERE assigned_to = ? AND status = 'dnd' LIMIT 1`).get(users.priya.id)
-    || (() => { const l = openLeadOf('priya'); q(`UPDATE leads SET status = 'dnd' WHERE id = ?`).run(l.id); return { ...l, status: 'dnd' }; })();
+  const dnd = (await q(`SELECT * FROM leads WHERE assigned_to = ? AND status = 'dnd' LIMIT 1`).get(users.priya.id))
+    || (await (async () => { const l = (await openLeadOf('priya')); (await q(`UPDATE leads SET status = 'dnd' WHERE id = ?`).run(l.id)); return { ...l, status: 'dnd' }; })());
   const r = await as('priya').post('/calls/dial', { leadId: dnd.id, socketId: priya.socketId });
   assert.equal(r.status, 409); assert.equal(r.data.code, 'LEAD_DND');
-  assert.equal((await as('priya').post('/calls/dial', { leadId: openLeadOf('priya').id, socketId: 'someone-elses' })).data.code, 'SOFTPHONE_OFFLINE');
-  const blrLead = q(`SELECT id FROM leads WHERE branch_id = ? LIMIT 1`).get(users.rohan.branchId);
+  assert.equal((await as('priya').post('/calls/dial', { leadId: (await openLeadOf('priya')).id, socketId: 'someone-elses' })).data.code, 'SOFTPHONE_OFFLINE');
+  const blrLead = (await q(`SELECT id FROM leads WHERE branch_id = ? LIMIT 1`).get(users.rohan.branchId));
   assert.equal((await as('priya').post('/calls/dial', { leadId: blrLead.id, socketId: priya.socketId })).status, 404, 'cannot dial another branch\'s lead');
   assert.equal((await as('priya').get('/calls/live')).status, 403);
   assert.equal((await as('chnTl').get('/calls/live')).status, 200);
@@ -364,3 +365,6 @@ test('guards: DND leads, softphone required, supervisors-only live board, branch
   assert.equal((await as('blrAdmin').get(`/calls/${recordedCallId}`)).status, 404);
   closeAll([priya]);
 });
+
+// Close the MySQL pool last, so the test process can exit.
+after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

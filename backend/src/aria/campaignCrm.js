@@ -99,8 +99,8 @@ function audienceQuery({ branchId, statuses, sources, leadIds, limit }) {
 
 async function suppressedPhones() {
   const set = new Set((await listRecords('dnd')).map(r => r.phone));
-  for (const r of getDb().prepare('SELECT phone FROM suppression_list WHERE removed_at IS NULL').all()) set.add(r.phone);
-  for (const r of getDb().prepare("SELECT phone FROM leads WHERE status = 'dnd'").all()) set.add(r.phone);
+  for (const r of (await getDb().prepare('SELECT phone FROM suppression_list WHERE removed_at IS NULL').all())) set.add(r.phone);
+  for (const r of (await getDb().prepare("SELECT phone FROM leads WHERE status = 'dnd'").all())) set.add(r.phone);
   return set;
 }
 
@@ -113,7 +113,7 @@ export async function addLeadsToCampaign(campaignId, filter = {}, { dryRun = fal
   if (!campaign) throw Object.assign(new Error('Campaign not found'), { status: 404 });
   if (campaign.status === 'active' && !dryRun) throw Object.assign(new Error('Pause the campaign before adding leads'), { status: 409 });
   const { sql, args } = audienceQuery(filter);
-  const leads = getDb().prepare(sql).all(...args);
+  const leads = (await getDb().prepare(sql).all(...args));
   const dnd = await suppressedPhones();
   const contacts = await listRecords('contacts');
   const running = new Set((await getCampaigns()).filter(c => c.id !== campaignId && ['active', 'paused'].includes(c.status)).map(c => c.id));
@@ -121,14 +121,14 @@ export async function addLeadsToCampaign(campaignId, filter = {}, { dryRun = fal
   const elsewhere = new Set(contacts.filter(c => running.has(c.campaignId) && (c.status === 'pending' || ACTIVE_CONTACT.includes(c.status))).flatMap(c => [c.phone, c.leadId].filter(Boolean)));
 
   const skipped = { closed: 0, dnd: 0, invalid: 0, duplicate: 0, otherCampaign: 0, noConsent: 0 };
-  const needConsent = getCompliancePolicy().consent.requireForCampaigns;
+  const needConsent = (await getCompliancePolicy()).consent.requireForCampaigns;
   const picked = [];
   for (const l of leads) {
     const phone = normalizeNumber(l.phone || '');
     if (CLOSED_LEAD.includes(l.status)) { skipped[l.status === 'dnd' ? 'dnd' : 'closed']++; continue; }
     if (!phone) { skipped.invalid++; continue; }
     if (dnd.has(phone)) { skipped.dnd++; continue; }
-    if (needConsent && !hasCallConsent(phone)) { skipped.noConsent++; continue; }
+    if (needConsent && !(await hasCallConsent(phone))) { skipped.noConsent++; continue; }
     if (here.has(phone) || here.has(l.id)) { skipped.duplicate++; continue; }
     if (elsewhere.has(phone) || elsewhere.has(l.id)) { skipped.otherCampaign++; continue; }
     here.add(phone); here.add(l.id);
@@ -144,11 +144,11 @@ export async function addLeadsToCampaign(campaignId, filter = {}, { dryRun = fal
 
 // ── Dial-time eligibility and retries ──────────────────────────────────────────────────────────────────────
 /** Why a contact must not be dialled right now, or null. 'wait' reasons keep it pending; others skip it. */
-export function leadBlock(contact) {
+export async function leadBlock(contact) {
   // Phase 8: when the policy asks for it, campaigns call only numbers with recorded consent to calls.
-  if (getCompliancePolicy().consent.requireForCampaigns && !hasCallConsent(contact.phone)) return 'No recorded consent to calls';
+  if ((await getCompliancePolicy()).consent.requireForCampaigns && !(await hasCallConsent(contact.phone))) return 'No recorded consent to calls';
   if (!contact.leadId) return null;
-  const lead = getDb().prepare('SELECT status FROM leads WHERE id = ?').get(contact.leadId);
+  const lead = (await getDb().prepare('SELECT status FROM leads WHERE id = ?').get(contact.leadId));
   if (!lead) return 'Lead was deleted from the CRM';
   if (lead.status === 'dnd') return 'Do Not Call';
   if (CLOSED_LEAD.includes(lead.status)) return `Lead is already ${lead.status}`;
@@ -164,10 +164,10 @@ export async function retryDecision(contact, status, policy) {
 }
 
 // ── Outcomes (from the CRM ledger, so they match Reports) ──────────────────────────────────────────────────
-export function campaignOutcomes(campaignId) {
+export async function campaignOutcomes(campaignId) {
   const db = getDb();
-  const rows = db.prepare(`SELECT status, disposition, COUNT(*) AS n, COALESCE(SUM(duration_sec), 0) AS secs FROM calls
-    WHERE ai_campaign_id = ? GROUP BY status, disposition`).all(campaignId);
+  const rows = (await db.prepare(`SELECT status, disposition, COUNT(*) AS n, COALESCE(SUM(duration_sec), 0) AS secs FROM calls
+    WHERE ai_campaign_id = ? GROUP BY status, disposition`).all(campaignId));
   const out = { calls: 0, answered: 0, talkSec: 0, byDisposition: {}, byStatus: {}, handovers: 0, review: 0 };
   for (const r of rows) {
     out.calls += r.n; out.talkSec += r.secs;
@@ -176,7 +176,7 @@ export function campaignOutcomes(campaignId) {
     if (r.disposition) out.byDisposition[r.disposition] = (out.byDisposition[r.disposition] || 0) + r.n;
     else if (r.status === 'completed') out.review += r.n;
   }
-  out.handovers = db.prepare(`SELECT COUNT(*) AS n FROM follow_ups f JOIN calls c ON c.id = f.call_id WHERE c.ai_campaign_id = ?`).get(campaignId).n;
+  out.handovers = (await db.prepare(`SELECT COUNT(*) AS n FROM follow_ups f JOIN calls c ON c.id = f.call_id WHERE c.ai_campaign_id = ?`).get(campaignId)).n;
   out.connectRate = out.calls ? Math.round((out.answered / out.calls) * 100) : 0;
   out.avgTalkSec = out.answered ? Math.round(out.talkSec / out.answered) : 0;
   return out;

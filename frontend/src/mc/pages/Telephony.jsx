@@ -188,15 +188,62 @@ function ExotelStatus({ config }) {
   );
 }
 
+const LINE_LABEL = { twilio: 'Twilio', exotel: 'Exotel (Voicebot / AgentStream)' };
+
+/** Which phone line ARIA uses: its own calls, and how missed calls reach it. People always call over Exotel. */
+function AriaLines({ view, form, saving, onSave }) {
+  const toast = useToast();
+  const l = view.lines;
+  if (!l) return null; // a server from before this setting existed
+  const set = (key, value, message) => onSave({ ...form, [key]: value }, message);
+  const copy = async v => { try { await navigator.clipboard.writeText(v); toast('Copied'); } catch { toast('Copy failed. Select the text and copy it.', 'error'); } };
+  return (
+    <div className="mc-stack" style={{ gap: 10, paddingTop: 4 }}>
+      <Field label="ARIA's own calls (AI campaigns and test calls) go out through">
+        <select className="mc-input" value={form.outboundVia} disabled={saving || l.forced} onChange={e => set('outboundVia', e.target.value, 'ARIA\'s calling line saved')}>
+          <option value="auto">Automatic (now: {LINE_LABEL[l.outbound]})</option>
+          <option value="twilio">Twilio{l.twilio.number ? ` (${l.twilio.number})` : ''}</option>
+          <option value="exotel">Exotel Voicebot (AgentStream)</option>
+        </select>
+      </Field>
+      <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>
+        Now: <strong>ARIA via {LINE_LABEL[l.outbound]}</strong>{l.forced ? ' (set on the server with ARIA_TRANSPORT)' : ''}. People's calls always go over Exotel; every ARIA call is saved to the same CRM.
+        {l.outbound === 'twilio' && !l.twilio.ready && <> Twilio is not ready: {l.twilio.missing.join(', ')}.</>}
+        {l.outbound === 'exotel' && !l.exotel.ready && <> Exotel Voicebot is not ready: {l.exotel.missing.join(', ')}.</>}
+        {' '}A Twilio trial account only calls numbers verified in Twilio.
+      </p>
+      <Field label="Missed calls reach ARIA through">
+        <select className="mc-input" value={form.via} disabled={saving} onChange={e => set('via', e.target.value, 'Overflow route saved')}>
+          <option value="agentstream">Exotel Voicebot applet (Passthru 302 branch)</option>
+          <option value="twilio_number">ARIA's Twilio number{l.twilio.number ? ` (${l.twilio.number})` : ''}: Exotel dials it when nobody answers</option>
+        </select>
+      </Field>
+      {form.via === 'twilio_number' && (
+        <div className="mc-stack" style={{ gap: 6, fontSize: 12.5 }}>
+          <span className="mc-muted">In the Twilio console, set this number's "A call comes in" webhook (HTTP POST) to:</span>
+          {l.twilio.voiceUrl ? (
+            <div className="mc-row" style={{ flexWrap: 'nowrap' }}>
+              <input className="mc-input" readOnly value={l.twilio.voiceUrl} onFocus={e => e.target.select()} style={{ fontSize: 12 }} aria-label="Twilio voice webhook URL" />
+              <Button onClick={() => copy(l.twilio.voiceUrl)} aria-label="Copy the Twilio voice webhook URL"><Copy size={15} /></Button>
+            </div>
+          ) : <span className="mc-dock-warn">Needs a public https URL (PUBLIC_URL or the ngrok tunnel).</span>}
+          <span className="mc-muted">No Voicebot applet is needed: the Connect applet's dial-whom URL answers with ARIA's number once no employee can take the call. On an Exotel trial, Exotel may only dial numbers verified on the Exotel account, so verify ARIA's Twilio number there too.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Phase 5: ARIA answers incoming calls that no employee could take. Human routing always goes first. */
 function AriaOverflow() {
   const toast = useToast();
   const [view, setView] = useState(null), [form, setForm] = useState(null), [saving, setSaving] = useState(false), [err, setErr] = useState('');
-  const load = () => telephony.overflow().then(v => { setView(v); setForm({ enabled: v.settings.enabled, start: v.settings.start, end: v.settings.end, maxConcurrent: v.settings.maxConcurrent }); }).catch(e => setErr(errorMessage(e)));
+  const formOf = st => ({ enabled: st.enabled, start: st.start, end: st.end, maxConcurrent: st.maxConcurrent, via: st.via, outboundVia: st.outboundVia });
+  const load = () => telephony.overflow().then(v => { setView(v); setForm(formOf(v.settings)); }).catch(e => setErr(errorMessage(e)));
   useEffect(() => { load(); }, []);
-  const save = async next => {
+  const save = async (next, message) => {
     setSaving(true); setErr('');
-    try { const v = await telephony.saveOverflow({ ...next, maxConcurrent: Number(next.maxConcurrent) }); setView(v); setForm({ enabled: v.settings.enabled, start: v.settings.start, end: v.settings.end, maxConcurrent: v.settings.maxConcurrent }); toast(v.settings.enabled ? 'ARIA overflow is on' : 'ARIA overflow is off'); }
+    try { const v = await telephony.saveOverflow({ ...next, maxConcurrent: Number(next.maxConcurrent) }); setView(v); setForm(formOf(v.settings)); toast(message || (v.settings.enabled ? 'ARIA overflow is on' : 'ARIA overflow is off')); }
     catch (e) { setErr(errorMessage(e)); } finally { setSaving(false); }
   };
   if (!view || !form) return <Panel title="ARIA answers missed calls">{err ? <ErrorNote error={err} /> : <Loading />}</Panel>;
@@ -217,6 +264,7 @@ function AriaOverflow() {
           <Button loading={saving} onClick={() => save(form)}>Save hours</Button>
         </div>
         {err && <ErrorNote error={err} />}
+        <AriaLines view={view} form={form} saving={saving} onSave={save} />
         <dl className="mc-dl">
           <dt>Last 7 days</dt><dd>{view.last7.calls} call{view.last7.calls === 1 ? '' : 's'} sent to ARIA, {view.last7.answered} answered, {view.last7.resolved} with a clear outcome</dd>
           <dt>On a call now</dt><dd>{view.active}</dd>

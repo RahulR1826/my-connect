@@ -7,14 +7,24 @@ Deployment itself is in [DEPLOYMENT.md](DEPLOYMENT.md); security controls are in
 
 | What | Where | Notes |
 |---|---|---|
-| Database (SQLite, WAL mode) | `DATABASE_PATH`, default `backend/data/voiceiq.db`; `/data/myconnect.db` in Docker | One file plus `-wal` and `-shm` files next to it. |
-| Call recordings | `RECORDINGS_DIR`, default `backend/data/recordings`; `/data/recordings` in Docker | Audio files named after the call. Played only through the API, by administrators, and every play is audited. |
+| Database (MySQL 8) | `MYSQL_URL` | InnoDB, utf8mb4, UTC. Remote servers need `?ssl=true`. The schema is created and migrated at start-up. |
+| Cache (Redis, optional) | `REDIS_URL` | Rate-limit counters, short-lived cache, Socket.IO events. Holds nothing that is not also in MySQL. |
+| Call recordings | `S3_BUCKET` (+ `S3_REGION`, keys, `S3_ENDPOINT` for non-AWS); otherwise `RECORDINGS_DIR`, default `backend/data/recordings` | Objects under `recordings/`, named after the call, server-side encrypted on AWS. Played only through the API, by administrators, and every play is audited. |
 | Secrets | `backend/.env` locally, the host's secret store in production | Never committed. Exotel credentials entered in the app are encrypted with `TELEPHONY_ENCRYPTION_KEY`. |
 
-On Render the persistent disk is mounted at `/data`. Without a paid disk, data is lost on every deploy.
+With MySQL, Redis and a bucket configured, the API server keeps no state on its own disk, so it can be
+replaced or run as several instances. Two things are still per process: the in-memory call-control lock and
+the background workers (see [ARCHITECTURE.md](ARCHITECTURE.md#scaling-out)).
 
-SQLite suits one server instance. Running several instances behind a load balancer needs a shared database
-(for example PostgreSQL) and shared recording storage (for example S3-compatible object storage) first.
+Moving an existing SQLite installation (before 10 Dec 2026) to MySQL, once:
+
+```powershell
+cd backend; node --env-file-if-exists=.env scripts/migrate-sqlite-to-mysql.js data/voiceiq.db
+```
+
+It creates the schema, copies every table in one transaction, refuses a non-empty target (`--replace` empties it
+first), and leaves the SQLite file untouched. Recording files are not moved: upload `RECORDINGS_DIR` to the bucket
+under `recordings/` if you switch to S3.
 
 ## Backups
 
@@ -22,23 +32,26 @@ SQLite suits one server instance. Running several instances behind a load balanc
 cd backend; npm run backup
 ```
 
-- Uses SQLite's online backup, so the server can keep running.
-- Writes `backend/data/backups/myconnect-YYYYMMDD-HHMMSS.db` (or the folder given as an argument), checks it
-  with `PRAGMA integrity_check`, and keeps the newest 14 (`BACKUP_KEEP`).
-- Recordings are not inside the database: back up `RECORDINGS_DIR` with your normal file backup.
+- Runs `mysqldump --single-transaction` (one consistent InnoDB snapshot), so the server can keep running. Needs
+  the MySQL client tools on the PATH, or `MYSQLDUMP` set to `mysqldump`'s full path.
+- Writes `backend/data/backups/myconnect-YYYYMMDD-HHMMSS.sql.gz` (or the folder given as an argument), checks
+  that the dump completed, and keeps the newest 14 (`BACKUP_KEEP`).
+- Managed MySQL (RDS, Cloud SQL, Aiven) has automated backups and point-in-time recovery: use those in production.
+- Recordings are not inside the database: turn on bucket versioning, or back up `RECORDINGS_DIR`.
 - Backups contain customer phone numbers, notes and transcripts. Store them encrypted, off the server, with the
   same access limits as production.
 - Suggested schedule: daily, plus before every deploy that adds a migration.
 
-Restore: stop the server, replace the database file with the backup (delete the old `-wal` and `-shm` files),
-start the server. Test a restore on a copy at least once a month.
+Restore: stop the server, load the dump into an empty database
+(`gunzip -c myconnect-....sql.gz | mysql -h HOST -u USER -p myconnect`), start the server. Test a restore on a copy at least once a month.
 
 ## Database changes (migrations)
 
-- `backend/src/db/schema.sql` builds a fresh database. Changes to an existing one are in
-  `backend/src/db/migrations.js`, applied once each, in order, in a transaction, at startup, and recorded in
-  `schema_migrations`.
-- Migrations only add tables, columns, indexes and triggers, so the previous release still runs against a
+- `backend/src/db/schema.mysql.sql` builds a fresh database (migration `2026-12-10-01-mysql-baseline`). Later
+  changes are in `backend/src/db/migrations.js`, applied once each, in order, at start-up, and recorded in
+  `schema_migrations`. A MySQL named lock (`GET_LOCK`) stops two instances starting together from both
+  migrating. MySQL commits DDL immediately, so each migration checks what already exists and can be re-run.
+- Migrations only add tables, columns and indexes, so the previous release still runs against a
   migrated database (rollback = deploy the previous release).
 - Take a backup before deploying a release with a new migration.
 

@@ -1,8 +1,9 @@
 // Opt-in live LLM evaluation: temporary DB, no phone calls.
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import os from 'node:os';import path from 'node:path';
+import { useTestDatabase } from './helpers/testDb.js';
 const temp=mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'nexuscall-live-'));
-process.env.DATABASE_PATH=path.join(temp,'test.db');process.env.FIREBASE_ENABLED='false';
+useTestDatabase('live-llm-check');process.env.FIREBASE_ENABLED='false';
 const {config}=await import('../src/config/env.js');config.elevenlabs.apiKey='';
 const {bootstrap}=await import('../src/app.js');const app=await bootstrap(),server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
 const base='http://127.0.0.1:'+server.address().port+'/api';let cookie='';

@@ -9,7 +9,7 @@
 // Secrets (API key/token, webhook token) are encrypted with TELEPHONY_ENCRYPTION_KEY before they are stored,
 // are never returned to a browser, and can instead come from the server environment (EXOTEL_*).
 import { randomBytes } from 'node:crypto';
-import { getDb, nowIso } from '../db/index.js';
+import { getDb, nowIso, ignoreDuplicate } from '../db/index.js';
 import { httpError } from '../utils/httpError.js';
 import { encryptionAvailable, isEncrypted, open, seal } from '../utils/secretBox.js';
 
@@ -38,15 +38,15 @@ export const CAPABILITIES = {
 const MASK = '••••';
 const mask = v => (typeof v === 'string' && v.length > 4 ? MASK + v.slice(-4) : v ? MASK : '');
 
-function row() {
-  return getDb().prepare('SELECT c.*, u.name AS updated_by_name FROM telephony_config c LEFT JOIN users u ON u.id = c.updated_by WHERE c.id = \'central\'').get();
+async function row() {
+  return (await getDb().prepare('SELECT c.*, u.name AS updated_by_name FROM telephony_config c LEFT JOIN users u ON u.id = c.updated_by WHERE c.id = \'central\'').get());
 }
 const storedCreds = r => { try { return JSON.parse(r?.credentials_json || '{}'); } catch { return {}; } };
 const plain = (creds, f) => (SECRET_FIELDS.has(f) ? open(creds[f]) : creds[f] || '');
 
 /** Exotel account: from the database (Super Admin, encrypted) or else from the server environment. */
-export function exotelCredentials() {
-  const creds = storedCreds(row());
+export async function exotelCredentials() {
+  const creds = storedCreds((await row()));
   const db = { accountSid: plain(creds, 'accountSid'), apiKey: plain(creds, 'apiKey'), apiToken: plain(creds, 'apiToken'), subdomain: plain(creds, 'subdomain') };
   const env = {
     accountSid: process.env.EXOTEL_ACCOUNT_SID || '', apiKey: process.env.EXOTEL_API_KEY || '',
@@ -63,15 +63,15 @@ export function exotelCredentials() {
 }
 
 /** The secret in every Exotel webhook URL. Env first; otherwise generated once and stored encrypted. */
-export function exotelWebhookToken({ create = false } = {}) {
+export async function exotelWebhookToken({ create = false } = {}) {
   if (process.env.EXOTEL_WEBHOOK_TOKEN) return process.env.EXOTEL_WEBHOOK_TOKEN;
-  const r = row();
+  const r = (await row());
   const creds = storedCreds(r);
   const existing = open(creds.webhookToken);
   if (existing || !create || !encryptionAvailable()) return existing || '';
   const token = randomBytes(24).toString('hex');
   creds.webhookToken = seal(token);
-  getDb().prepare("UPDATE telephony_config SET credentials_json = ? WHERE id = 'central'").run(JSON.stringify(creds));
+  (await getDb().prepare("UPDATE telephony_config SET credentials_json = ? WHERE id = 'central'").run(JSON.stringify(creds)));
   return token;
 }
 
@@ -79,17 +79,19 @@ export function publicBaseUrl() {
   return (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || process.env.RUNTIME_PUBLIC_URL || '').replace(/\/$/, '');
 }
 
-export function exotelWebhookUrls() {
+export async function exotelWebhookUrls() {
   const base = publicBaseUrl();
-  const token = exotelWebhookToken({ create: true });
+  const token = (await exotelWebhookToken({ create: true }));
   if (!base || !token) return null;
   const u = p => `${base}/api/telephony/exotel/${p}?t=${token}`;
   // ARIA overflow: the Voicebot (AgentStream) applet on the 302 branch of the Passthru streams here.
-  const ws = base.replace(/^http/, 'ws').replace(/^(wss?:\/\/)/, `$1aria:${encodeURIComponent(token)}@`);
+  // The token travels in the query string only: credentials in the URL (wss://user:pass@host) hide the host in the
+  // settings page and are refused by some applet fields. The stream checks the query token in constant time.
+  const ws = base.replace(/^http/, 'ws');
   return { status: u('status'), dialWhom: u('dial-whom'), passthru: u('passthru'), ariaStream: `${ws}/api/telephony/exotel/stream?sample-rate=16000&t=${encodeURIComponent(token)}` };
 }
 
-function map(r) {
+async function map(r) {
   if (!r) return null;
   const creds = storedCreds(r);
   const fields = PROVIDER_FIELDS[r.provider] || [];
@@ -112,41 +114,41 @@ function map(r) {
     updatedAt: r.updated_at,
   };
   if (r.provider === 'exotel' || creds.accountSid || process.env.EXOTEL_ACCOUNT_SID) {
-    const ex = exotelCredentials();
+    const ex = (await exotelCredentials());
     out.exotel = {
       configured: ex.complete, source: ex.source, subdomain: ex.subdomain,
       accountSid: ex.accountSid ? mask(ex.accountSid) : '',
       publicBaseUrl: publicBaseUrl() || null,
-      webhookUrls: exotelWebhookUrls(), // contains the webhook token: Super Admin only (route is role-checked)
+      webhookUrls: (await exotelWebhookUrls()), // contains the webhook token: Super Admin only (route is role-checked)
     };
   }
   return out;
 }
 
-export function getTelephonyConfig() {
-  return map(row());
+export async function getTelephonyConfig() {
+  return map((await row()));
 }
 
 /** The two central numbers; safe to show every signed-in user (caller ID on the softphone). */
-export function getCentralNumbers() {
-  const r = row();
+export async function getCentralNumbers() {
+  const r = (await row());
   return r ? { incomingNumber: r.incoming_number, outgoingNumber: r.outgoing_number, provider: r.provider, live: CAPABILITIES[r.provider]?.carrier === true } : null;
 }
 
-export function ensureTelephonyConfig({ incomingNumber, outgoingNumber }) {
-  getDb().prepare(`INSERT OR IGNORE INTO telephony_config (id, provider, incoming_number, outgoing_number) VALUES ('central', 'simulator', ?, ?)`)
-    .run(incomingNumber, outgoingNumber);
+export async function ensureTelephonyConfig({ incomingNumber, outgoingNumber }) {
+  (await ignoreDuplicate(getDb().prepare(`INSERT INTO telephony_config (id, provider, incoming_number, outgoing_number) VALUES ('central', 'simulator', ?, ?)`)
+    .run(incomingNumber, outgoingNumber)));
 }
 
-export function recordProviderError(message) {
-  getDb().prepare("UPDATE telephony_config SET last_provider_error = ?, last_provider_error_at = ? WHERE id = 'central'").run(String(message).slice(0, 300), nowIso());
+export async function recordProviderError(message) {
+  (await getDb().prepare("UPDATE telephony_config SET last_provider_error = ?, last_provider_error_at = ? WHERE id = 'central'").run(String(message).slice(0, 300), nowIso()));
 }
-export function recordWebhookReceived() {
-  getDb().prepare("UPDATE telephony_config SET last_webhook_at = ? WHERE id = 'central'").run(nowIso());
+export async function recordWebhookReceived() {
+  (await getDb().prepare("UPDATE telephony_config SET last_webhook_at = ? WHERE id = 'central'").run(nowIso()));
 }
 
-export function updateTelephonyConfig(userId, { provider, incomingNumber, outgoingNumber, credentials, ringTimeoutSec }) {
-  const current = row();
+export async function updateTelephonyConfig(userId, { provider, incomingNumber, outgoingNumber, credentials, ringTimeoutSec }) {
+  const current = (await row());
   if (!current) throw httpError(500, 'Central telephony is not initialised');
   const nextProvider = provider ?? current.provider;
   if (provider && !IMPLEMENTED_PROVIDERS.includes(provider)) {
@@ -178,13 +180,13 @@ export function updateTelephonyConfig(userId, { provider, incomingNumber, outgoi
     if (nextCreds.subdomain && !EXOTEL_SUBDOMAINS.includes(nextCreds.subdomain)) throw httpError(400, `Exotel region must be one of: ${EXOTEL_SUBDOMAINS.join(', ')}`);
   }
 
-  getDb().prepare(`UPDATE telephony_config SET provider = ?, incoming_number = ?, outgoing_number = ?, credentials_json = ?,
+  (await getDb().prepare(`UPDATE telephony_config SET provider = ?, incoming_number = ?, outgoing_number = ?, credentials_json = ?,
     ring_timeout_sec = ?, updated_by = ?, updated_at = ? WHERE id = 'central'`)
-    .run(nextProvider, nextIn, nextOut, JSON.stringify(nextCreds), ringTimeoutSec ?? current.ring_timeout_sec, userId, nowIso());
+    .run(nextProvider, nextIn, nextOut, JSON.stringify(nextCreds), ringTimeoutSec ?? current.ring_timeout_sec, userId, nowIso()));
 
-  if (nextProvider === 'exotel' && !exotelCredentials().complete) {
+  if (nextProvider === 'exotel' && !(await exotelCredentials()).complete) {
     // Roll back the switch: a live provider without an account would fail every call.
-    getDb().prepare("UPDATE telephony_config SET provider = ? WHERE id = 'central'").run(current.provider);
+    (await getDb().prepare("UPDATE telephony_config SET provider = ? WHERE id = 'central'").run(current.provider));
     throw httpError(400, 'Enter the Exotel Account SID, API key and API token (or set EXOTEL_* on the server) before switching to Exotel.', 'PROVIDER_NOT_CONFIGURED');
   }
   return getTelephonyConfig();

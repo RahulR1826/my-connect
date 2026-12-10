@@ -1,6 +1,7 @@
 // Synthetic demo facts and fictional customer only. No Twilio calls.
 import assert from 'node:assert/strict';import {mkdtempSync} from 'node:fs';import path from 'node:path';import os from 'node:os';import axios from 'axios';
-const temp=mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'team-followup-live-'));process.env.DATABASE_PATH=path.join(temp,'test.db');process.env.FIREBASE_ENABLED='false';process.env.TWILIO_ACCOUNT_SID='';process.env.TWILIO_AUTH_TOKEN='';process.env.TWILIO_PHONE_NUMBER='';process.env.ELEVEN_API_KEY='';
+import { useTestDatabase } from './helpers/testDb.js';
+const temp=mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'team-followup-live-'));useTestDatabase('live-team-followup-check');process.env.FIREBASE_ENABLED='false';process.env.TWILIO_ACCOUNT_SID='';process.env.TWILIO_AUTH_TOKEN='';process.env.TWILIO_PHONE_NUMBER='';process.env.ELEVEN_API_KEY='';
 axios.interceptors.request.use(r=>{if(r.url.includes('/chat/completions')){const b=typeof r.data==='string'?JSON.parse(r.data):r.data;console.log(JSON.stringify({model:b.model,inputCharacters:b.messages.reduce((n,m)=>n+m.content.length,0),demoFactsIncluded:b.messages[0].content.includes('4 demo units')}));}return r;});
 axios.interceptors.response.use(r=>{if(r.config.url.includes('/chat/completions')){const content=r.data.choices?.[0]?.message?.content;console.log(JSON.stringify({syntheticModelOutput:content}));}return r;});
 const {bootstrap}=await import('../src/app.js');const app=await bootstrap(),server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port+'/api';let cookie='';

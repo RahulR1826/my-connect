@@ -37,7 +37,7 @@ export function normalizeNumber(raw = '') {
 }
 
 export async function createOutboundCall(to, sessionId) {
-  assertCallable(to, { path: 'twilio' }); // Phase 8: never reach the provider for a Do Not Call number
+  (await assertCallable(to, { path: 'twilio' })); // Phase 8: never reach the provider for a Do Not Call number
   const base = getPublicUrl();
   const params = new URLSearchParams({
     To: to,

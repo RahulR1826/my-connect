@@ -5,6 +5,7 @@ import { getDb, newId, tx } from './index.js';
 import { hashPassword } from '../auth/passwords.js';
 import { ensureTelephonyConfig } from '../repositories/telephonyConfigRepository.js';
 import { logger } from '../utils/logger.js';
+import { syncLeadDnd } from '../compliance/suppression.js';
 
 export const DEMO_PASSWORD = 'Demo@1234';
 export const DEMO_DOMAIN = 'myconnect.demo';
@@ -79,17 +80,17 @@ function rng(seed) {
   };
 }
 
-export function demoAccounts() {
-  const rows = getDb().prepare(`SELECT u.name, u.email, u.role, u.extension, b.name AS branch_name, t.name AS team_name
+export async function demoAccounts() {
+  const rows = (await getDb().prepare(`SELECT u.name, u.email, u.role, u.extension, b.name AS branch_name, t.name AS team_name
     FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN teams t ON t.id = u.team_id
-    WHERE u.email LIKE ? AND u.is_active = 1 ORDER BY CAST(u.extension AS INTEGER)`).all(`%@${DEMO_DOMAIN}`);
+    WHERE u.email LIKE ? AND u.is_active = 1 ORDER BY CAST(u.extension AS SIGNED)`).all(`%@${DEMO_DOMAIN}`));
   return rows.map(r => ({ name: r.name, email: r.email, role: r.role, extension: r.extension, branchName: r.branch_name, teamName: r.team_name }));
 }
 
 export async function seedDemoData({ now = new Date() } = {}) {
   const db = getDb();
-  ensureTelephonyConfig(CENTRAL_NUMBERS);
-  if (!demoModeEnabled() || db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) return false;
+  (await ensureTelephonyConfig(CENTRAL_NUMBERS));
+  if (!demoModeEnabled() || (await db.prepare('SELECT COUNT(*) AS n FROM users').get()).n > 0) return false;
 
   const hashed = [];
   for (const p of PEOPLE) hashed.push(await hashPassword(DEMO_PASSWORD));
@@ -100,28 +101,28 @@ export async function seedDemoData({ now = new Date() } = {}) {
   const nowMs = now.getTime();
   const DAY = 86400000;
 
-  tx(() => {
+  (await tx(async () => {
     const branchIds = {}, teamIds = {}, userIds = {}, users = [];
     for (const b of BRANCHES) {
       branchIds[b.key] = newId();
-      db.prepare('INSERT INTO branches (id, name, code, city, address, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(branchIds[b.key], b.name, b.code, b.city, b.address, iso(nowMs - 120 * DAY));
+      (await db.prepare('INSERT INTO branches (id, name, code, city, address, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(branchIds[b.key], b.name, b.code, b.city, b.address, iso(nowMs - 120 * DAY)));
     }
     for (const t of TEAMS) {
       teamIds[t.key] = newId();
-      db.prepare('INSERT INTO teams (id, branch_id, name, created_at) VALUES (?, ?, ?, ?)').run(teamIds[t.key], branchIds[t.branch], t.name, iso(nowMs - 100 * DAY));
+      (await db.prepare('INSERT INTO teams (id, branch_id, name, created_at) VALUES (?, ?, ?, ?)').run(teamIds[t.key], branchIds[t.branch], t.name, iso(nowMs - 100 * DAY)));
     }
-    PEOPLE.forEach((p, i) => {
+    for (const [i, p] of PEOPLE.entries()) {
       const id = newId();
       userIds[p.email] = id;
-      db.prepare(`INSERT INTO users (id, name, email, password_hash, salt, role, branch_id, team_id, extension, phone, created_at)
+      (await db.prepare(`INSERT INTO users (id, name, email, password_hash, salt, role, branch_id, team_id, extension, phone, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
         id, p.name, `${p.email}@${DEMO_DOMAIN}`, hashed[i].hash, hashed[i].salt, p.role,
         p.branch ? branchIds[p.branch] : null, p.team ? teamIds[p.team] : null, String(1001 + i),
-        `+9194440${String(10000 + i * 37).slice(-5)}`, iso(nowMs - 90 * DAY));
+        `+9194440${String(10000 + i * 37).slice(-5)}`, iso(nowMs - 90 * DAY)));
       users.push({ ...p, id, extension: String(1001 + i), branchId: p.branch ? branchIds[p.branch] : null, teamId: p.team ? teamIds[p.team] : null });
-      if (p.role === 'team_leader') db.prepare('UPDATE teams SET leader_id = ? WHERE id = ?').run(id, teamIds[p.team]);
-    });
+      if (p.role === 'team_leader') (await db.prepare('UPDATE teams SET leader_id = ? WHERE id = ?').run(id, teamIds[p.team]));
+    }
 
     const insLead = db.prepare(`INSERT INTO leads (id, branch_id, team_id, assigned_to, name, phone, email, company, city, source, status, priority, notes, deal_value, last_call_at, created_by, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
@@ -160,18 +161,18 @@ export async function seedDemoData({ now = new Date() } = {}) {
         const dealValue = ['interested', 'follow_up', 'converted'].includes(status) ? between(25, 500) * 1000 : null;
         const createdAt = nowMs - between(15, 40) * DAY;
         const source = i % 7 === 3 ? 'inbound_call' : i % 3 === 0 ? 'csv_import' : 'excel_import';
-        insLead.run(leadId, branchId, owner?.teamId || null, owner?.id || null, name, newPhone(),
+        (await insLead.run(leadId, branchId, owner?.teamId || null, owner?.id || null, name, newPhone(),
           `${name.split(' ')[0].toLowerCase()}.${i}@example.com`, company, pick(CITY_AREAS[b.key]), source, 'new', priority,
-          rand() < 0.5 ? pick(NOTES) : null, dealValue, null, admin.id, iso(createdAt), iso(createdAt));
-        insInteraction.run(newId(), leadId, branchId, admin.id, null, 'import', null, `Imported by ${admin.name}`, null, iso(createdAt));
-        if (owner) insInteraction.run(newId(), leadId, branchId, admin.id, null, 'assignment', null, `Assigned to ${owner.name} (ext ${owner.extension})`, null, iso(createdAt + 3600000));
+          rand() < 0.5 ? pick(NOTES) : null, dealValue, null, admin.id, iso(createdAt), iso(createdAt)));
+        (await insInteraction.run(newId(), leadId, branchId, admin.id, null, 'import', null, `Imported by ${admin.name}`, null, iso(createdAt)));
+        if (owner) (await insInteraction.run(newId(), leadId, branchId, admin.id, null, 'assignment', null, `Assigned to ${owner.name} (ext ${owner.extension})`, null, iso(createdAt + 3600000)));
         if (status === 'new' || !owner) continue;
 
         // Call history that leads to the target status.
         const callCount = between(1, 4);
         let lastCall = null;
         const dayOffsets = Array.from({ length: callCount }, () => between(0, 13)).sort((a, b) => b - a);
-        dayOffsets.forEach((daysAgo, ci) => {
+        for (const [ci, daysAgo] of dayOffsets.entries()) {
           const last = ci === callCount - 1;
           const inbound = rand() < 0.2;
           const outcomeRoll = rand();
@@ -191,18 +192,19 @@ export async function seedDemoData({ now = new Date() } = {}) {
           const answered = callStatus === 'completed';
           // Inbound misses never reached an employee's disposition screen.
           const missedInbound = inbound && !answered;
-          insCall.run(callId, inbound ? 'inbound' : 'outbound', inbound ? CENTRAL_NUMBERS.incomingNumber : CENTRAL_NUMBERS.outgoingNumber,
-            db.prepare('SELECT phone FROM leads WHERE id = ?').get(leadId).phone, leadId, branchId, owner.teamId, owner.id, owner.extension,
+          (await insCall.run(callId, inbound ? 'inbound' : 'outbound', inbound ? CENTRAL_NUMBERS.incomingNumber : CENTRAL_NUMBERS.outgoingNumber,
+            (await db.prepare('SELECT phone FROM leads WHERE id = ?').get(leadId)).phone, leadId, branchId, owner.teamId, owner.id, owner.extension,
             callStatus, missedInbound ? 'not_required' : 'done', missedInbound ? null : disposition,
             answered && rand() < 0.5 ? pick(NOTES) : null, duration, ring,
             answered ? SUMMARIES[disposition] || null : null,
             answered ? (['converted', 'interested'].includes(disposition) ? 'Positive' : ['not_interested', 'dnd_requested'].includes(disposition) ? 'Negative' : 'Neutral') : null,
-            iso(startedAt), answered ? iso(startedAt + ring * 1000) : null, iso(startedAt + ring * 1000 + duration * 1000));
-          insInteraction.run(newId(), leadId, branchId, owner.id, callId, inbound ? 'inbound_call' : 'outbound_call', missedInbound ? null : disposition,
-            answered ? (SUMMARIES[disposition] || null) : (inbound ? 'Missed inbound call' : 'Call not connected'), null, iso(startedAt + (ring + duration) * 1000));
+            iso(startedAt), answered ? iso(startedAt + ring * 1000) : null, iso(startedAt + ring * 1000 + duration * 1000)));
+          (await insInteraction.run(newId(), leadId, branchId, owner.id, callId, inbound ? 'inbound_call' : 'outbound_call', missedInbound ? null : disposition,
+            answered ? (SUMMARIES[disposition] || null) : (inbound ? 'Missed inbound call' : 'Call not connected'), null, iso(startedAt + (ring + duration) * 1000)));
           lastCall = startedAt;
-        });
-        db.prepare('UPDATE leads SET status = ?, last_call_at = ?, updated_at = ? WHERE id = ?').run(status, iso(lastCall), iso(lastCall), leadId);
+        }
+        (await db.prepare('UPDATE leads SET status = ?, last_call_at = ?, updated_at = ? WHERE id = ?').run(status, iso(lastCall), iso(lastCall), leadId));
+        if (status === 'dnd') (await syncLeadDnd(leadId, db));
 
         // Follow-ups: pending (overdue / today / upcoming), plus completed and missed history.
         if (['interested', 'follow_up', 'contacted'].includes(status)) {
@@ -211,20 +213,20 @@ export async function seedDemoData({ now = new Date() } = {}) {
           if (r < 0.25) when = nowMs - between(1, 20) * 3600000;                        // overdue (< 24h, still pending)
           else if (r < 0.55) when = Math.max(nowMs + 15 * 60000, startOfToday.getTime() + between(10, 18) * 3600000); // later today
           else when = startOfToday.getTime() + between(1, 6) * DAY + between(10, 17) * 3600000;  // upcoming
-          insFollowUp.run(newId(), leadId, branchId, owner.teamId, owner.id, null, iso(when),
-            pick(['Share quotation', 'Product demo', 'Pricing discussion', 'Collect documents', 'Confirm decision']), 'pending', null, null, owner.id, iso(lastCall));
-          db.prepare('UPDATE leads SET next_follow_up_at = ? WHERE id = ?').run(iso(when), leadId);
+          (await insFollowUp.run(newId(), leadId, branchId, owner.teamId, owner.id, null, iso(when),
+            pick(['Share quotation', 'Product demo', 'Pricing discussion', 'Collect documents', 'Confirm decision']), 'pending', null, null, owner.id, iso(lastCall)));
+          (await db.prepare('UPDATE leads SET next_follow_up_at = ? WHERE id = ?').run(iso(when), leadId));
         }
         if (rand() < 0.45) {
           const done = rand() < 0.75;
           const when = nowMs - between(2, 12) * DAY;
-          insFollowUp.run(newId(), leadId, branchId, owner.teamId, owner.id, null, iso(when), 'Follow-up call',
-            done ? 'completed' : 'missed', done ? 'Spoke to customer' : null, done ? iso(when + 1800000) : null, owner.id, iso(when - 2 * DAY));
+          (await insFollowUp.run(newId(), leadId, branchId, owner.teamId, owner.id, null, iso(when), 'Follow-up call',
+            done ? 'completed' : 'missed', done ? 'Spoke to customer' : null, done ? iso(when + 1800000) : null, owner.id, iso(when - 2 * DAY)));
         }
       }
     }
-    db.prepare(`INSERT INTO audit_events (id, action, detail) VALUES (?, 'system.demo_seeded', ?)`).run(newId(), JSON.stringify({ branches: BRANCHES.length, users: PEOPLE.length }));
-  });
+    (await db.prepare(`INSERT INTO audit_events (id, action, detail) VALUES (?, 'system.demo_seeded', ?)`).run(newId(), JSON.stringify({ branches: BRANCHES.length, users: PEOPLE.length })));
+  }));
   logger.info(`Demo organisation seeded: ${BRANCHES.length} branches, ${PEOPLE.length} users (password: ${DEMO_PASSWORD})`);
   return true;
 }

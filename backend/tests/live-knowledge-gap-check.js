@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import {mkdtempSync,writeFileSync} from 'node:fs';
 import path from 'node:path';import os from 'node:os';
+import { useTestDatabase } from './helpers/testDb.js';
 const temp=mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'nexuscall-inbox-live-'));
-process.env.DATABASE_PATH=path.join(temp,'test.db');process.env.FIREBASE_ENABLED='false';process.env.ELEVEN_API_KEY='';process.env.TWILIO_ACCOUNT_SID='';process.env.TWILIO_AUTH_TOKEN='';process.env.TWILIO_PHONE_NUMBER='';
+useTestDatabase('live-knowledge-gap-check');process.env.FIREBASE_ENABLED='false';process.env.ELEVEN_API_KEY='';process.env.TWILIO_ACCOUNT_SID='';process.env.TWILIO_AUTH_TOKEN='';process.env.TWILIO_PHONE_NUMBER='';
 const {bootstrap}=await import('../src/app.js');const app=await bootstrap(),server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
 const base='http://127.0.0.1:'+server.address().port+'/api';let cookie='';
 async function request(route,body){const r=await fetch(base+route,{method:body===undefined?'GET':'POST',headers:{'Content-Type':'application/json',Cookie:cookie},...(body===undefined?{}:{body:JSON.stringify(body)})});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];assert.ok(r.ok,await r.clone().text());return r.json();}

@@ -19,22 +19,22 @@ export function publicUser(row) {
   };
 }
 
-export function createSession(userId) {
+export async function createSession(userId) {
   const token = randomBytes(32).toString('hex');
   const db = getDb();
-  db.prepare('INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), userId, Date.now() + TTL_MS);
-  db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), userId);
+  (await db.prepare('INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), userId, Date.now() + TTL_MS));
+  (await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), userId));
   // Opportunistic cleanup of expired sessions.
-  db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').run(Date.now());
+  (await db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').run(Date.now()));
   return { token, expiresAt: Date.now() + TTL_MS };
 }
 
-export function destroySession(token) {
-  if (token) getDb().prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(hashToken(token));
+export async function destroySession(token) {
+  if (token) (await getDb().prepare('DELETE FROM auth_sessions WHERE token_hash = ?').run(hashToken(token)));
 }
 
-export function destroyUserSessions(userId) {
-  getDb().prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId);
+export async function destroyUserSessions(userId) {
+  (await getDb().prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(userId));
 }
 
 export function tokenFromRequest(req) {
@@ -49,10 +49,10 @@ export function tokenFromCookieHeader(cookieHeader = '') {
 }
 
 /** Resolve a raw token to an active user, or null. Used by HTTP and WebSocket auth. */
-export function userFromToken(token) {
+export async function userFromToken(token) {
   if (!token || token.length > 200) return null;
-  const row = getDb().prepare(`SELECT u.* FROM auth_sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1`).get(hashToken(token), Date.now());
+  const row = (await getDb().prepare(`SELECT u.* FROM auth_sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1`).get(hashToken(token), Date.now()));
   return publicUser(row);
 }
 
@@ -66,9 +66,9 @@ export function setSessionCookie(req, res, token, maxAge = TTL_MS) {
   });
 }
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   try {
-    const user = userFromToken(tokenFromRequest(req));
+    const user = (await userFromToken(tokenFromRequest(req)));
     if (!user) return res.status(401).json({ error: 'Please sign in to continue', code: 'UNAUTHENTICATED' });
     req.user = user;
     req.scope = buildScope(user, req.query.branchId);

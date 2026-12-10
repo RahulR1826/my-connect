@@ -1,9 +1,10 @@
 // Real LLM interpretation + fake Twilio transport. Never calls a real phone.
 import assert from 'node:assert/strict';import axios from 'axios';
 import {mkdtempSync,writeFileSync} from 'node:fs';import path from 'node:path';import os from 'node:os';
+import { useTestDatabase } from './helpers/testDb.js';
 const temp=mkdtempSync(path.join(process.env.NEXUSCALL_TEST_TMPDIR||os.tmpdir(),'nexuscall-callback-live-'));
-process.env.DATABASE_PATH=path.join(temp,'test.db');process.env.FIREBASE_ENABLED='false';process.env.ELEVEN_API_KEY='';process.env.TWILIO_ACCOUNT_SID='AC'+'1'.repeat(32);process.env.TWILIO_AUTH_TOKEN='test-token';process.env.TWILIO_PHONE_NUMBER='+15555550100';process.env.PUBLIC_URL='https://callback.example.test';
-const realAdapter=axios.getAdapter(axios.defaults.adapter);let dialed=0;axios.defaults.adapter=async req=>req.url.includes('api.twilio.com')?{data:{sid:'CA'+String(++dialed).padStart(32,'0'),status:'queued'},status:201,headers:{},config:req}:realAdapter(req);
+useTestDatabase('live-callback-check');process.env.FIREBASE_ENABLED='false';process.env.ELEVEN_API_KEY='';process.env.TWILIO_ACCOUNT_SID='AC'+'1'.repeat(32);process.env.TWILIO_AUTH_TOKEN='test-token';process.env.TWILIO_PHONE_NUMBER='+15555550100';process.env.PUBLIC_URL='https://callback.example.test';
+const realAdapter=axios.getAdapter(axios.defaults.adapter);let dialed=0;axios.defaults.adapter=async req=>req.url.includes('api.twilio.com')?{data:{sid:'CA'+String(++dialed).padStart(32,'0'),status:'queued'},status:201,headers:{},config:req}:(await realAdapter(req));
 const {bootstrap}=await import('../src/app.js');const {processCallbacks}=await import('../src/services/callbackWorker.js');const {listCallbacks,editCallback}=await import('../src/services/callbackService.js');const {resolveCallbackTime}=await import('../src/services/callbackTimeService.js');
 const app=await bootstrap(),server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base='http://127.0.0.1:'+server.address().port+'/api';let cookie='';const reports=[];
 async function post(route,body){const r=await fetch(base+route,{method:'POST',headers:{'Content-Type':'application/json',Cookie:cookie},body:JSON.stringify(body)});if(r.headers.get('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];assert.ok(r.ok,await r.clone().text());return r.json();}

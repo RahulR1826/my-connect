@@ -4,7 +4,18 @@
 npm test
 ```
 
-Runs on temporary databases. Never reads `.env`, never spends credits, never places a real call.
+Runs against MySQL 8: each test file creates its own throwaway database (`myconnect_test_<file>_<pid>_<random>`)
+and drops it at the end; leftovers from a crashed run are removed before and after the suite. The server comes
+from `MYSQL_TEST_URL` (a URL with no database name, for an account allowed to create and drop
+`myconnect_test_*` databases), read from the environment or from that single line of `backend/.env`; nothing
+else in `.env` is read, so tests never spend credits or place a real call.
+
+One-time setup on a local MySQL (as root):
+
+```sql
+CREATE USER 'myconnect_test'@'localhost' IDENTIFIED BY 'CHANGE_ME';
+GRANT ALL PRIVILEGES ON `myconnect\_test\_%`.* TO 'myconnect_test'@'localhost';
+```
 
 | File | Tests | Covers |
 |---|---|---|
@@ -13,10 +24,13 @@ Runs on temporary databases. Never reads `.env`, never spends credits, never pla
 | `backend/tests/reports.test.js` | Reports | Catalogue, scoping, exports |
 | `backend/tests/ai.test.js` | Call intelligence | Analysis queue with a fake LLM |
 | `backend/tests/exotel.test.js` | Exotel + Phase 0 | See below |
+| `backend/tests/aria*.test.js`, `campaign-crm`, `copilot-qa`, `lead-intelligence`, `compliance`, `mobile` | Phases 5–9 | ARIA, AI copilot and QA, lead intelligence, Compliance Centre, mobile API and push |
+| `backend/tests/storage.test.js` | Recording storage | Local disk and S3 (in-memory fake S3): save, read, HTTP Range seeking, delete, key validation, encryption and no public ACL |
+| `backend/tests/cache.test.js` | Cache and rate limits | Expiry, read-through cache, counters (memory mode; a real Redis when `REDIS_URL` is set) |
 | `backend/tests/api.test.js` | Legacy AI studio | 116 checks |
 | `frontend/tests/voice.test.mjs` | Voice helpers | |
 
-Last run (8 Dec 2026): 83 node:test tests pass, 116 legacy checks pass, voice test passes.
+Last run (10 Dec 2026, MySQL 8.0.42): 155 node:test tests pass, 116 legacy checks pass, voice test passes.
 
 ## Exotel tests (fake Exotel server)
 

@@ -4,7 +4,7 @@
 // notice, recordings kept until removed by hand, campaigns not limited to consented numbers.
 // MY CONNECT stores what the business decides; whether a setting meets TRAI / DLT or DPDP rules must be
 // confirmed by the business and its advisers. Nothing here is legal advice.
-import { getDb, newId, nowIso } from '../db/index.js';
+import { getDb, newId, nowIso, tx } from '../db/index.js';
 import { normalizeNumber } from '../services/twilioService.js';
 import { httpError } from '../utils/httpError.js';
 import { suppress } from './suppression.js';
@@ -18,8 +18,8 @@ export const DEFAULT_POLICY = Object.freeze({
 
 const clone = o => JSON.parse(JSON.stringify(o));
 
-export function getPolicy(db = getDb()) {
-  const row = db.prepare("SELECT data, updated_at FROM compliance_settings WHERE id = 'policy'").get();
+export async function getPolicy(db = getDb()) {
+  const row = (await db.prepare("SELECT data, updated_at FROM compliance_settings WHERE id = 'policy'").get());
   const saved = row ? JSON.parse(row.data) : {};
   const p = clone(DEFAULT_POLICY);
   for (const k of Object.keys(p)) Object.assign(p[k], saved[k] || {});
@@ -39,8 +39,8 @@ const intIn = (v, label, lo, hi) => {
 };
 
 /** Validates a partial update and saves the whole policy. Returns { policy, changed: [section names] }. */
-export function updatePolicy(input, userId) {
-  const cur = getPolicy();
+export async function updatePolicy(input, userId) {
+  const cur = (await getPolicy());
   const next = clone({ recordingNotice: cur.recordingNotice, retention: cur.retention, consent: cur.consent, alerts: cur.alerts });
   const b = input || {};
   for (const k of Object.keys(b)) if (!(k in next)) throw httpError(400, `Unknown setting: ${k}`);
@@ -64,14 +64,14 @@ export function updatePolicy(input, userId) {
     for (const [k, [lo, hi]] of Object.entries(lim)) if (a[k] !== undefined) next.alerts[k] = intIn(a[k], k, lo, hi);
   }
   const changed = Object.keys(next).filter(k => JSON.stringify(next[k]) !== JSON.stringify(cur[k]));
-  getDb().prepare(`INSERT INTO compliance_settings (id, data, updated_by, updated_at) VALUES ('policy', ?, ?, ?)
-    ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_by = excluded.updated_by, updated_at = excluded.updated_at`).run(JSON.stringify(next), userId, nowIso());
-  return { policy: getPolicy(), changed };
+  (await getDb().prepare(`INSERT INTO compliance_settings (id, data, updated_by, updated_at) VALUES ('policy', ?, ?, ?)
+    AS new ON DUPLICATE KEY UPDATE data = new.data, updated_by = new.updated_by, updated_at = new.updated_at`).run(JSON.stringify(next), userId, nowIso()));
+  return { policy: (await getPolicy()), changed };
 }
 
 /** The spoken recording notice for ARIA's greeting, or '' when switched off. */
-export function recordingNoticeText() {
-  try { const p = getPolicy(); return p.recordingNotice.enabled ? p.recordingNotice.text : ''; } catch { return ''; }
+export async function recordingNoticeText() {
+  try { const p = (await getPolicy()); return p.recordingNotice.enabled ? p.recordingNotice.text : ''; } catch { return ''; }
 }
 
 // ── Consent ──────────────────────────────────────────────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ export const PURPOSES = { calls: 'Sales and service calls', recording: 'Call rec
 export const CONSENT_SOURCES = { verbal_on_call: 'Said yes on a call', web_form: 'Web form', written: 'Signed form or email', imported: 'Imported list', other: 'Other' };
 
 /** Records consent given or withdrawn. Withdrawing consent to calls puts the number on the Do Not Call list. */
-export function recordConsent({ phone, lead = null, purpose, status, source, evidence, capturedAt }, user) {
+export async function recordConsent({ phone, lead = null, purpose, status, source, evidence, capturedAt }, user) {
   const n = normalizeNumber(String(phone || lead?.phone || ''));
   if (!n) throw httpError(400, 'Enter a valid phone number');
   if (!PURPOSES[purpose]) throw httpError(400, 'Choose what the consent is for');
@@ -91,35 +91,35 @@ export function recordConsent({ phone, lead = null, purpose, status, source, evi
   const db = getDb();
   const id = newId();
   let suppressed = false;
-  db.transaction(() => {
-    db.prepare(`INSERT INTO consents (id, phone, lead_id, branch_id, purpose, status, source, evidence, captured_at, recorded_by, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, n, lead?.id || null, lead?.branch_id || user.branchId || null, purpose, status, source, ev, at.toISOString(), user.id, nowIso());
+  await tx(async () => {
+    (await db.prepare(`INSERT INTO consents (id, phone, lead_id, branch_id, purpose, status, source, evidence, captured_at, recorded_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, n, lead?.id || null, lead?.branch_id || user.branchId || null, purpose, status, source, ev, at.toISOString(), user.id, nowIso()));
     if (purpose === 'calls' && status === 'withdrawn') {
-      suppressed = suppress(n, { source: 'consent_withdrawn', reason: 'Customer withdrew consent to calls', leadId: lead?.id || null, branchId: lead?.branch_id || null, userId: user.id }, db);
+      suppressed = (await suppress(n, { source: 'consent_withdrawn', reason: 'Customer withdrew consent to calls', leadId: lead?.id || null, branchId: lead?.branch_id || null, userId: user.id }, db));
     }
-  })();
+  });
   return { id, phone: n, purpose, status, suppressed };
 }
 
 /** Latest status per purpose for a number: { calls: 'granted' | 'withdrawn' | null, ... }. */
-export function consentState(phone, db = getDb()) {
+export async function consentState(phone, db = getDb()) {
   const n = normalizeNumber(String(phone || ''));
   const out = Object.fromEntries(Object.keys(PURPOSES).map(k => [k, null]));
   if (!n) return out;
-  for (const r of db.prepare(`SELECT purpose, status FROM consents c1 WHERE phone = ? AND captured_at = (
-      SELECT MAX(captured_at) FROM consents c2 WHERE c2.phone = c1.phone AND c2.purpose = c1.purpose)`).all(n)) out[r.purpose] = r.status;
+  for (const r of (await db.prepare(`SELECT purpose, status FROM consents c1 WHERE phone = ? AND captured_at = (
+      SELECT MAX(captured_at) FROM consents c2 WHERE c2.phone = c1.phone AND c2.purpose = c1.purpose)`).all(n))) out[r.purpose] = r.status;
   return out;
 }
-export const hasCallConsent = phone => consentState(phone).calls === 'granted';
+export const hasCallConsent = async phone => (await consentState(phone)).calls === 'granted';
 
-export function consentHistory({ phone, leadId, scope, limit = 100 }) {
+export async function consentHistory({ phone, leadId, scope, limit = 100 }) {
   const where = []; const args = [];
   if (phone) { where.push('c.phone = ?'); args.push(normalizeNumber(String(phone)) || phone); }
   if (leadId) { where.push('c.lead_id = ?'); args.push(leadId); }
   if (scope && scope.role !== 'super_admin') { where.push('(c.branch_id IS NULL OR c.branch_id = ?)'); args.push(scope.branchId); }
   else if (scope?.branchId) { where.push('(c.branch_id IS NULL OR c.branch_id = ?)'); args.push(scope.branchId); }
-  return getDb().prepare(`SELECT c.*, l.name AS lead_name, u.name AS recorded_by_name FROM consents c LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.recorded_by
-    ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY c.captured_at DESC LIMIT ?`).all(...args, Math.min(Math.max(Number(limit) || 100, 1), 500))
+  return (await getDb().prepare(`SELECT c.*, l.name AS lead_name, u.name AS recorded_by_name FROM consents c LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.recorded_by
+    ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY c.captured_at DESC LIMIT ?`).all(...args, Math.min(Math.max(Number(limit) || 100, 1), 500)))
     .map(r => ({ id: r.id, phone: r.phone, leadId: r.lead_id, leadName: r.lead_name, purpose: r.purpose, purposeLabel: PURPOSES[r.purpose], status: r.status,
       source: r.source, sourceLabel: CONSENT_SOURCES[r.source], evidence: r.evidence, capturedAt: r.captured_at, recordedBy: r.recorded_by_name }));
 }

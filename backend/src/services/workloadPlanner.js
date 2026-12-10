@@ -28,7 +28,7 @@ export function cleanFairness(f = {}) {
 }
 
 /** Current workload for each person in the pool. */
-export function loadOf(db, pool, now = new Date()) {
+export async function loadOf(db, pool, now = new Date()) {
   const iso = now.toISOString(); const soon = new Date(now.getTime() + 86400000).toISOString();
   const q = {
     open: db.prepare(`SELECT COUNT(*) n FROM leads WHERE assigned_to = ? AND status IN ${OPEN}`),
@@ -36,10 +36,15 @@ export function loadOf(db, pool, now = new Date()) {
     overdue: db.prepare(`SELECT COUNT(*) n FROM follow_ups WHERE employee_id = ? AND status = 'pending' AND scheduled_at < ?`),
     soon: db.prepare(`SELECT COUNT(*) n FROM follow_ups WHERE employee_id = ? AND status = 'pending' AND scheduled_at >= ? AND scheduled_at < ?`),
   };
-  return new Map(pool.map(u => [u.id, {
-    openLeads: q.open.get(u.id).n, hotLeads: q.hot.get(u.id).n, overdue: q.overdue.get(u.id, iso).n, dueSoon: q.soon.get(u.id, iso, soon).n,
-    status: u.agent_status || 'offline',
-  }]));
+  const load = new Map();
+  for (const u of pool) {
+    load.set(u.id, {
+      openLeads: (await q.open.get(u.id)).n, hotLeads: (await q.hot.get(u.id)).n,
+      overdue: (await q.overdue.get(u.id, iso)).n, dueSoon: (await q.soon.get(u.id, iso, soon)).n,
+      status: u.agent_status || 'offline',
+    });
+  }
+  return load;
 }
 
 const spread = (load, pool) => {
@@ -51,8 +56,8 @@ const spread = (load, pool) => {
  * Plans who gets each lead. Pure apart from reads; the caller writes the plan.
  * Returns { plan: [{ lead, agent, reasons, penalty }], unplaced: [{ lead, reason }], load, before, after }.
  */
-export function planWorkload(db, pool, leads, fairness = DEFAULT_FAIRNESS, now = new Date()) {
-  const load = loadOf(db, pool, now);
+export async function planWorkload(db, pool, leads, fairness = DEFAULT_FAIRNESS, now = new Date()) {
+  const load = await loadOf(db, pool, now);
   const before = spread(load, pool);
   const share = Math.ceil(leads.length / pool.length) + fairness.maxExtraPerRun;
   const tally = new Map(pool.map(u => [u.id, 0]));
@@ -62,7 +67,7 @@ export function planWorkload(db, pool, leads, fairness = DEFAULT_FAIRNESS, now =
   const plan = []; const unplaced = [];
 
   for (const lead of ordered) {
-    const known = fairness.preferContinuity ? new Set(talkedTo.all(lead.id).map(r => r.employee_id)) : new Set();
+    const known = fairness.preferContinuity ? new Set((await talkedTo.all(lead.id)).map(r => r.employee_id)) : new Set();
     const options = [];
     for (const u of pool) {
       const l = load.get(u.id);

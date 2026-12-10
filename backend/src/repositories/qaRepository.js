@@ -14,10 +14,10 @@ const LOW_SCORE = 50;
 const parse = s => { try { return s ? JSON.parse(s) : null; } catch { return null; } };
 
 /** Confirm or change the AI's QA checks for one call. `checks` = { key: 'pass' | 'fail' | 'na' } (only the ones to set). */
-export function reviewQa(user, callId, { checks = {}, reason = '' } = {}) {
+export async function reviewQa(user, callId, { checks = {}, reason = '' } = {}) {
   const db = getDb();
-  return tx(() => {
-    const row = db.prepare('SELECT * FROM call_recordings WHERE call_id = ?').get(callId);
+  return (await tx(async () => {
+    const row = (await db.prepare('SELECT * FROM call_recordings WHERE call_id = ?').get(callId));
     if (!row || row.qa_status !== 'done') throw httpError(409, 'This call has no QA score to review yet');
     const old = parse(row.qa_flags) || [];
     for (const [k, v] of Object.entries(checks)) {
@@ -34,19 +34,19 @@ export function reviewQa(user, callId, { checks = {}, reason = '' } = {}) {
     const kind = changed ? 'overridden' : 'confirmed';
     const status = changed || row.qa_review_status === 'overridden' ? 'overridden' : 'confirmed';
     const now = nowIso();
-    db.prepare(`UPDATE call_recordings SET qa_flags = ?, qa_score = ?, qa_ai_score = COALESCE(qa_ai_score, ?), qa_review_status = ?,
-      qa_reviewed_by = ?, qa_reviewed_at = ? WHERE call_id = ?`).run(JSON.stringify(next), score, row.qa_score, status, user.id, now, callId);
-    db.prepare(`INSERT INTO qa_score_changes (id, call_id, changed_by, kind, old_score, new_score, old_checks, new_checks, reason, created_at)
+    (await db.prepare(`UPDATE call_recordings SET qa_flags = ?, qa_score = ?, qa_ai_score = COALESCE(qa_ai_score, ?), qa_review_status = ?,
+      qa_reviewed_by = ?, qa_reviewed_at = ? WHERE call_id = ?`).run(JSON.stringify(next), score, row.qa_score, status, user.id, now, callId));
+    (await db.prepare(`INSERT INTO qa_score_changes (id, call_id, changed_by, kind, old_score, new_score, old_checks, new_checks, reason, created_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(newId(), callId, user.id, kind, row.qa_score, score,
-      JSON.stringify(old.map(c => ({ key: c.key, result: c.result }))), JSON.stringify(next.map(c => ({ key: c.key, result: c.result }))), why || null, now);
+      JSON.stringify(old.map(c => ({ key: c.key, result: c.result }))), JSON.stringify(next.map(c => ({ key: c.key, result: c.result }))), why || null, now));
     return { kind, oldScore: row.qa_score, score, reviewStatus: status, changedChecks: next.filter((c, i) => c.result !== old[i].result).map(c => c.key) };
-  });
+  }));
 }
 
 /** Every confirm / override for a call, newest first. */
-export function qaHistory(callId) {
-  return getDb().prepare(`SELECT q.*, u.name AS by_name FROM qa_score_changes q LEFT JOIN users u ON u.id = q.changed_by
-    WHERE q.call_id = ? ORDER BY q.created_at DESC`).all(callId).map(r => {
+export async function qaHistory(callId) {
+  return (await getDb().prepare(`SELECT q.*, u.name AS by_name FROM qa_score_changes q LEFT JOIN users u ON u.id = q.changed_by
+    WHERE q.call_id = ? ORDER BY q.created_at DESC`).all(callId)).map(r => {
     const before = parse(r.old_checks) || []; const after = parse(r.new_checks) || [];
     return {
       id: r.id, kind: r.kind, by: r.by_name, at: r.created_at, oldScore: r.old_score, newScore: r.new_score, reason: r.reason,
@@ -60,16 +60,16 @@ export function qaHistory(callId) {
  * Quality report for answered calls in a date range, for people ('human') or ARIA ('aria'), in the viewer's scope.
  * Calls without a score are counted as "not scored", never as zero.
  */
-export function qaReport(scope, { from, to, agent = 'human' }) {
+export async function qaReport(scope, { from, to, agent = 'human' }) {
   const w = scopeWhere(scope, CALL_COLS);
   const aria = agent === 'aria';
-  const rows = getDb().prepare(`SELECT c.id, c.started_at, c.mode, c.employee_id, c.lead_id, c.disposition, c.ai_campaign_id, c.ai_intent,
+  const rows = (await getDb().prepare(`SELECT c.id, c.started_at, c.mode, c.employee_id, c.lead_id, c.disposition, c.ai_campaign_id, c.ai_intent,
       u.name AS employee_name, l.name AS lead_name, b.name AS branch_name,
       r.qa_status, r.qa_score, r.qa_flags, r.qa_review_status, cp.status AS cp_status, cp.decision AS cp_decision
     FROM calls c LEFT JOIN call_recordings r ON r.call_id = c.id LEFT JOIN call_copilot cp ON cp.call_id = c.id
       LEFT JOIN users u ON u.id = c.employee_id LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN branches b ON b.id = c.branch_id
-    WHERE ${w.sql} AND c.answered_at IS NOT NULL AND c.started_at >= ? AND c.started_at < ? AND ${aria ? "c.mode LIKE 'ai\\_%' ESCAPE '\\'" : "c.mode = 'human'"}
-    ORDER BY c.started_at DESC LIMIT 5000`).all(...w.params, from, to);
+    WHERE ${w.sql} AND c.answered_at IS NOT NULL AND c.started_at >= ? AND c.started_at < ? AND ${aria ? "c.mode IN ('ai_campaign','ai_overflow')" : "c.mode = 'human'"}
+    ORDER BY c.started_at DESC LIMIT 5000`).all(...w.params, from, to));
 
   const summary = { answered: rows.length, scored: 0, pending: 0, notScored: 0, avgScore: null, complianceFails: 0, reviewed: 0, overridden: 0 };
   const byCheck = Object.fromEntries(QA_CHECKS.map(c => [c.key, { key: c.key, label: c.label, weight: c.weight, pass: 0, fail: 0, na: 0 }]));

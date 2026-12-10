@@ -67,3 +67,20 @@ They appear on the settings page once `PUBLIC_URL` (or `RENDER_EXTERNAL_URL`) is
 ## Going back to the simulator
 
 Choose **Built-in simulator** and save. Saved Exotel details are kept (encrypted) for later.
+
+## ARIA over Twilio (when your Exotel plan has no Voicebot / AgentStream)
+
+People keep calling over Exotel; ARIA uses Twilio. Both write to the same CRM. Super Admin → Central telephony →
+"ARIA answers missed calls":
+
+- **ARIA's own calls go out through: Twilio.** AI campaigns and test calls are placed from `TWILIO_PHONE_NUMBER`.
+  A Twilio trial account only calls numbers verified in the Twilio console.
+- **Missed calls reach ARIA through: ARIA's Twilio number.** No Voicebot applet is needed. When nobody can take an
+  inbound call, the Connect applet's dial-whom URL answers with ARIA's Twilio number (the last attempt).
+  1. In the Twilio console, set that number's "A call comes in" webhook to the URL shown on the page
+     (`https://<your app>/api/twilio/voice`, HTTP POST). Requests are checked with Twilio's signature.
+  2. Use `EXOTEL_DIAL_WHOM_FORMAT=json` and keep "If nobody answers" → Passthru in the flow.
+  3. On an Exotel trial, Exotel may only dial numbers verified on the Exotel account: verify ARIA's Twilio number.
+     A non-Indian Twilio number is an international call for Exotel and may be refused on trial or by plan.
+- ARIA's call is linked to the unanswered human call (`parent_call_id`) and the same lead. If ARIA's number does not
+  answer either, the caller gets the normal missed call and one call-back follow-up.
