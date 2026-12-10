@@ -1,0 +1,198 @@
+"""Generate src/mc/theme-console.css: the dark "night console" theme for the signed-in app.
+
+The design tokens are overridden by hand (TOKENS below). Colours hard-coded in styles.css are
+converted by rule, so new styles keep working without hand-editing the theme:
+  - light backgrounds become dark surfaces (tinted washes keep their hue)
+  - light borders become dark rules
+  - dark text becomes light text
+Rules that are already dark, or only appear on the public pages, are skipped (SKIP).
+Run:  python frontend/scripts/make-console-theme.py   (from the repo root)
+"""
+import colorsys
+import pathlib
+import re
+
+ROOT = pathlib.Path(__file__).resolve().parents[1] / 'src' / 'mc'
+SRC = ROOT / 'styles.css'
+OUT = ROOT / 'theme-console.css'
+PREFIX = ':root[data-mc-theme="dark"]'
+
+TOKENS = """
+  --ink: #e6e9f4;
+  --ink-2: #c3c9dc;
+  --muted: #929bb6;
+  --faint: #6b7493;
+  --surface: #0c1122;
+  --panel: #131a2e;
+  --rule: #263051;
+  --rule-soft: #1c2440;
+  --line: #7a89ff;
+  --line-strong: #9aa6ff;
+  --line-wash: #1e2552;
+  --danger: #ff7884;
+  --danger-wash: #3a1a24;
+  --warn: #ffb057;
+  --warn-wash: #3a2a14;
+  --signal-wash: #3a2c0c;
+  --good: #3ddc97;
+  --good-wash: #10301f;
+  --sig-on_call: #7a89ff;
+  --sig-break: #8b95ad;
+  --sig-offline: #4f5878;
+  --shadow-panel: 0 0 0 1px #ffffff08, 0 1px 0 #ffffff0a inset;
+  --shadow-pop: 0 18px 50px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .4);
+  color-scheme: dark;
+"""
+
+# Already dark, or only on public pages (landing, sign-in, customer phone).
+SKIP = re.compile(r'\.mc-(land|auth|handset|sb|geo|side|nav|logo|demo|rise|skip|keypad|toast|success-mark|btn-on-dark|btn-ghost-dark|mode-live|odo|scrim)')
+
+COLOR = re.compile(r'#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|rgba?\([^)]*\)')
+BG_PROPS = ('background', 'background-color', 'background-image')
+BORDER_PROPS = ('border', 'border-color', 'border-top', 'border-bottom', 'border-left', 'border-right', 'outline', 'border-top-color', 'border-bottom-color')
+TEXT_PROPS = ('color', 'fill', 'stroke')
+
+
+def parse(c):
+    if c.startswith('#'):
+        h = c[1:]
+        if len(h) in (3, 4):
+            h = ''.join(ch * 2 for ch in h)
+        r, g, b = (int(h[i:i + 2], 16) for i in (0, 2, 4))
+        a = int(h[6:8], 16) / 255 if len(h) == 8 else 1
+        return r, g, b, a
+    nums = [float(x) for x in re.findall(r'[\d.]+', c)]
+    return (*nums[:3], nums[3] if len(nums) > 3 else 1)
+
+
+def fmt(r, g, b, a):
+    if a >= 0.999:
+        return '#%02x%02x%02x' % (round(r), round(g), round(b))
+    return 'rgba(%d, %d, %d, %.2f)' % (round(r), round(g), round(b), a)
+
+
+def hls(c):
+    r, g, b, a = parse(c)
+    h, l, s = colorsys.rgb_to_hls(r / 255, g / 255, b / 255)
+    return h, l * 100, s * 100, a
+
+
+def build(h, l, s, a):
+    if s < 8:  # a neutral grey: give it the console's navy tint instead of a flat grey
+        h, s = 228 / 360, 28
+    r, g, b = colorsys.hls_to_rgb(h, max(0, min(100, l)) / 100, max(0, min(100, s)) / 100)
+    return fmt(r * 255, g * 255, b * 255, a)
+
+
+def as_background(c):
+    h, l, s, a = hls(c)
+    if l < 78 or a < 0.5:
+        return None
+    if s > 30 and l < 99:  # a tinted wash: keep the hue, sink it
+        return build(h, 17, min(s, 48), a)
+    return build(h, max(8, 15 - (100 - l) * 0.9), min(s, 30), a)  # white -> panel, off-white -> surface
+
+
+def as_border(c):
+    h, l, s, a = hls(c)
+    if l < 70 or a < 0.5:
+        return None
+    return build(h, 24 if s < 40 else 30, min(s, 35), a)
+
+
+def as_text(c):
+    h, l, s, a = hls(c)
+    if l >= 55:
+        return None
+    if s >= 30 and l > 18:  # a coloured ink (danger, warn, brand): lift it
+        return build(h, 70, min(s, 90), a)
+    return build(h, 92 - l * 0.5, min(s, 25), a)
+
+
+def convert(prop, value):
+    fn = as_background if prop in BG_PROPS else as_border if prop in BORDER_PROPS else as_text if prop in TEXT_PROPS else None
+    if not fn:
+        return None
+    changed = False
+
+    def sub(m):
+        nonlocal changed
+        out = fn(m.group(0))
+        if out:
+            changed = True
+            return out
+        return m.group(0)
+
+    new = COLOR.sub(sub, value)
+    return new if changed else None
+
+
+def blocks(css):
+    """Yield (at_rule or None, selector, body) for plain rules, descending into @media."""
+    i, n = 0, len(css)
+    while i < n:
+        j = css.find('{', i)
+        if j < 0:
+            return
+        head = css[i:j].strip()
+        depth, k = 1, j + 1
+        while depth and k < n:
+            depth += {'{': 1, '}': -1}.get(css[k], 0)
+            k += 1
+        body = css[j + 1:k - 1]
+        head = re.sub(r'/\*.*?\*/', '', head, flags=re.S).strip()
+        if head.startswith('@media'):
+            for _, sel, b in blocks(body):
+                yield head, sel, b
+        elif not head.startswith('@'):
+            yield None, head, body
+        i = k
+
+
+def main():
+    css = re.sub(r'/\*.*?\*/', '', SRC.read_text(encoding='utf-8'), flags=re.S)
+    out = [f'/* Generated by frontend/scripts/make-console-theme.py from styles.css. Do not edit by hand. */',
+           f'{PREFIX} .mc-root {{{TOKENS}}}']
+    count = 0
+    for media, sel, body in blocks(css):
+        if SKIP.search(sel) or sel.startswith(':root'):
+            continue
+        decls = []
+        for d in body.split(';'):
+            if ':' not in d:
+                continue
+            prop, value = d.split(':', 1)
+            prop = prop.strip()
+            new = convert(prop, value.strip())
+            if new:
+                decls.append(f'{prop}: {new}')
+        # Solid ink buttons/chips (background: var(--ink)) flip to light, so their white text must flip too.
+        if re.search(r'background(-color)?:\s*var\(--ink\)', body) and re.search(r'(^|;)\s*color:\s*#fff', body):
+            decls.append('color: var(--surface)')
+        if not decls:
+            continue
+        sels = ', '.join(f'{PREFIX} {s.strip()}' for s in sel.split(','))
+        rule = f'{sels} {{ {"; ".join(decls)}; }}'
+        out.append(f'{media} {{ {rule} }}' if media else rule)
+        count += 1
+    OUT.write_text('\n'.join(out) + '\n' + EXTRA, encoding='utf-8')
+    print(f'{count} rules -> {OUT.name}')
+
+
+# Hand-written console touches that the converter cannot infer.
+EXTRA = f"""
+/* Console touches: panels catch a faint top light, charts get dark gridlines, form controls go dark. */
+{PREFIX} .mc-root .recharts-cartesian-grid line {{ stroke: #222b48; }}
+{PREFIX} .mc-root .recharts-text {{ fill: #8b94b0; }}
+{PREFIX} .mc-root :is(input, select, textarea):not([type=checkbox]):not([type=radio]) {{ background-color: #0f1528; color: var(--ink); border-color: #2a3458; }}
+{PREFIX} .mc-root ::placeholder {{ color: #5f6886; }}
+{PREFIX} .mc-root ::selection {{ background: #34407a; color: #fff; }}
+{PREFIX} body {{ background: #0c1122; }}
+{PREFIX} .mc-overlay {{ background: rgba(3, 6, 15, .7); }}
+{PREFIX} .mc-modal {{ background: #1a2240; box-shadow: 0 0 0 1px #2c3763, var(--shadow-pop); }}
+{PREFIX} .mc-side {{ background-color: #070b18; box-shadow: inset -1px 0 0 #1a2140; }}
+{PREFIX} .mc-toast {{ background: #1f2846; color: #fff; box-shadow: 0 0 0 1px #34407a, var(--shadow-pop); }}
+"""
+
+if __name__ == '__main__':
+    main()

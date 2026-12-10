@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { motion, useReducedMotion } from 'framer-motion';
 import {
-  AudioLines, Building2, Disc3, FileBarChart, Gauge, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone,
+  AudioLines, Building2, Disc3, FileBarChart, Gauge, PhoneCall, CalendarClock, ClipboardList, FileUp, LayoutDashboard, LogOut, Menu, Megaphone, Moon, Sun,
   PhoneIncoming, PhoneOutgoing, ScrollText, Settings2, ShieldCheck, Sparkles, Users, Waypoints,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -112,6 +112,19 @@ function Shell() {
 
 const isNavActive = (to, p, isActive) => (to === '/leads' ? p === '/leads' || (p.startsWith('/leads/') && p !== '/leads/import') : isActive);
 
+/** Day or night console. The choice is remembered on this device, and it only applies inside the app:
+ *  the attribute is removed when the app unmounts, so the public pages stay as designed. */
+function useConsoleTheme() {
+  const [dark, setDark] = useState(() => localStorage.getItem('mc-theme') === 'dark');
+  useEffect(() => {
+    const root = document.documentElement;
+    if (dark) root.dataset.mcTheme = 'dark'; else delete root.dataset.mcTheme;
+    return () => { delete root.dataset.mcTheme; };
+  }, [dark]);
+  const toggle = () => setDark(d => { localStorage.setItem('mc-theme', d ? 'light' : 'dark'); return !d; });
+  return [dark, toggle];
+}
+
 function TrunkBar({ onMenu }) {
   const { user, patchUser } = useAuth();
   const toast = useToast();
@@ -125,6 +138,7 @@ function TrunkBar({ onMenu }) {
     catch (e) { patchUser({ agentStatus: prev }); toast(errorMessage(e), 'error'); }
   };
   const selfManaged = ['available', 'break', 'offline'].includes(user.agentStatus);
+  const [dark, toggleDark] = useConsoleTheme();
 
   return (
     <header className="mc-trunk">
@@ -140,6 +154,9 @@ function TrunkBar({ onMenu }) {
       {numbers && (numbers.live
         ? <div className="mc-trunk-provider" title="Calls go over the real phone network. Each call is billed by the provider."><span className="mc-mode mc-mode-live">Live</span>Real calls via {PROVIDER_LABEL[numbers.provider]}</div>
         : <div className="mc-trunk-provider" title="Calls run between browsers. No phone network is used."><span className="mc-mode">Simulator</span>No real phone calls</div>)}
+      <button className="mc-theme-switch" aria-pressed={dark} onClick={toggleDark} title={dark ? 'Switch to the day console' : 'Switch to the night console'}>
+        {dark ? <Sun size={16} /> : <Moon size={16} />}<span>{dark ? 'Day' : 'Night'}</span>
+      </button>
       <div className="mc-trunk-me">
         <span className="mc-ext"><small>Your extension</small>{user.extension}</span>
         <span className={`mc-signal mc-signal-${user.agentStatus}`}><i /></span>

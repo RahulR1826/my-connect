@@ -6,6 +6,7 @@ import './insights.css'
 import './readability.css'
 import './nexuscall-theme.css'
 import './mc/styles.css'
+import './mc/theme-console.css'
 import App from './App.jsx'
 
 createRoot(document.getElementById('root')).render(

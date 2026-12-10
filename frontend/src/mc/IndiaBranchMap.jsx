@@ -1,10 +1,13 @@
 // Super Admin: every branch on a map of India, sized by the chosen measure, with call flows from HQ.
 // The outline is a simplified hand-plotted boundary (official Indian boundary, including all of Jammu & Kashmir
 // and Ladakh) in an equirectangular projection. It is for orientation, not survey accuracy.
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Minus, Plus, RotateCcw } from 'lucide-react';
+import { Box, Minus, Plus, RotateCcw } from 'lucide-react';
 import { duration, inr } from './format';
+import { useSoftphone } from './softphone/SoftphoneContext';
+import { useTilt } from './useTilt';
+import { Odometer } from './ui';
 
 // [lon, lat], clockwise from the Gujarat coast.
 const INDIA = [
@@ -63,6 +66,47 @@ function arc(a, b) {
   return `M${x1},${y1} Q${mx - (dy / len) * bow},${my + (dx / len) * bow} ${x2},${y2}`;
 }
 
+/** A flight path for a live call: it rises off the map (bows upward) between HQ and the branch. */
+function flightArc(a, b) {
+  const [x1, y1] = a; const [x2, y2] = b;
+  const lift = Math.max(40, Math.hypot(x2 - x1, y2 - y1) * 0.45);
+  return `M${x1},${y1} Q${(x1 + x2) / 2},${Math.min(y1, y2) - lift} ${x2},${y2}`;
+}
+const FLIGHT_MS = 2600;
+
+/** Live calls as they happen: each new call flies between HQ (the central numbers) and its branch,
+ *  and the branch pin ripples when it lands. Only real call events, so an idle organisation stays quiet. */
+function useLiveFlights(placed, hq, exchange) {
+  const sp = useSoftphone();
+  const [flights, setFlights] = useState([]);
+  const [recent, setRecent] = useState([]); // timestamps in the last minute
+  const seen = useRef(new Set());
+  const where = useRef({ placed, hq, exchange });
+  where.current = { placed, hq, exchange };
+
+  useEffect(() => sp?.subscribe('call:activity', c => {
+    if (!c?.id || seen.current.has(c.id)) return;
+    seen.current.add(c.id);
+    const { placed: list, hq: home, exchange: hub } = where.current; // unknown branch: land at HQ
+    const branch = list.find(b => b.id === c.branchId && b.point) || home;
+    if (!branch || !hub) return;
+    const now = Date.now();
+    const f = { key: `${c.id}-${now}`, to: branch.point, from: hub, outbound: c.direction === 'outbound', branchId: branch.id };
+    setFlights(fs => [...fs, f]);
+    setRecent(r => [...r.filter(t => now - t < 60000), now]);
+    setTimeout(() => setFlights(fs => fs.filter(x => x.key !== f.key)), FLIGHT_MS);
+  }), [sp]);
+
+  // Let the "in the last minute" count fall back to zero on its own.
+  useEffect(() => {
+    if (!recent.length) return undefined;
+    const t = setInterval(() => setRecent(r => r.filter(x => Date.now() - x < 60000)), 5000);
+    return () => clearInterval(t);
+  }, [recent.length]);
+
+  return { flights, lastMinute: recent.length };
+}
+
 export default function IndiaBranchMap({ branches, rangeLabel }) {
   const [measure, setMeasure] = useState('calls');
   const [selected, setSelected] = useState(null);
@@ -80,6 +124,13 @@ export default function IndiaBranchMap({ branches, rangeLabel }) {
     ? `${placed.reduce((s, b) => s + b.leads, 0) ? Math.round((placed.reduce((s, b) => s + b.converted, 0) / placed.reduce((s, b) => s + b.leads, 0)) * 1000) / 10 : 0}%`
     : measure === 'revenue' ? rupees(placed.reduce((s, b) => s + (b.revenue || 0), 0)) : String(placed.reduce((s, b) => s + m.value(b), 0));
   const sel = placed.find(b => b.id === selected) || null;
+  // The central numbers drawn as an exchange just off the HQ coast, so every live call has a path to fly.
+  const exchange = hq ? [hq.point[0] + 160, hq.point[1] - 90] : null;
+  const { flights, lastMinute } = useLiveFlights(placed, hq, exchange);
+  const [depth, setDepth] = useState(() => localStorage.getItem('mc-map-flat') !== '1');
+  const plane = useRef(null);
+  useTilt(plane, { range: 3, within: true });
+  const toggleDepth = () => setDepth(d => { localStorage.setItem('mc-map-flat', d ? '1' : '0'); return !d; });
 
   // Zoom around the pinned branches (south India for the demo organisation).
   const pins = placed.filter(b => b.point);
@@ -104,10 +155,10 @@ export default function IndiaBranchMap({ branches, rangeLabel }) {
         </div>
       </header>
 
-      <div className="mc-geo-stage">
+      <div className={`mc-geo-stage ${depth ? 'is-3d' : ''}`}>
         <aside className="mc-geo-card">
           <div className="mc-geo-kicker">All branches, {m.label.toLowerCase()}</div>
-          <div className="mc-geo-total">{total}<small>{measure === 'calls' ? `${m.total} ${rangeLabel}` : m.total}</small></div>
+          <div className="mc-geo-total"><Odometer value={total} /><small>{measure === 'calls' ? `${m.total} ${rangeLabel}` : m.total}</small></div>
           <ol className="mc-geo-rank">
             {ranked.map(b => (
               <li key={b.id}>
@@ -132,12 +183,14 @@ export default function IndiaBranchMap({ branches, rangeLabel }) {
           )}
         </aside>
 
+        <div className="mc-geo-plane" ref={plane}>
         <svg className="mc-geo-map" viewBox={`${vx} ${vy} ${vw} ${vh}`} role="img" aria-label={`Map of India with ${pins.length} branches`}>
           <defs>
             <pattern id="mc-geo-grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" className="mc-geo-gridline" /></pattern>
             <radialGradient id="mc-geo-glow"><stop offset="0" stopColor="#7c8cff" stopOpacity=".55" /><stop offset="1" stopColor="#7c8cff" stopOpacity="0" /></radialGradient>
           </defs>
           <rect x="-200" y="-200" width={W + 400} height={H + 400} fill="url(#mc-geo-grid)" />
+          {depth && [10, 8, 6, 4, 2].map(d => <path key={d} d={OUTLINE} transform={`translate(0 ${d * s})`} className="mc-geo-extrude" />)}
           <path d={OUTLINE} className="mc-geo-land" />
           {ISLANDS.map((p, i) => { const [x, y] = xy(p); return <circle key={i} cx={x} cy={y} r={2.2} className="mc-geo-island" />; })}
           {hq && pins.filter(b => b.id !== hq.id).map(b => (
@@ -159,9 +212,28 @@ export default function IndiaBranchMap({ branches, rangeLabel }) {
               </g>
             );
           })}
+          {exchange && (
+            <g className="mc-geo-exchange" transform={`translate(${exchange[0]} ${exchange[1]})`}>
+              {hq && <path d={`M0,0 L${hq.point[0] - exchange[0]},${hq.point[1] - exchange[1]}`} className="mc-geo-tether" style={{ strokeWidth: 1.2 * s }} />}
+              <circle r={14 * s} className="mc-geo-exchange-ring" style={{ strokeWidth: 1.5 * s }} />
+              <circle r={7 * s} className="mc-geo-exchange-core" />
+              <text x={20 * s} y={4 * s} style={{ fontSize: 12 * s }} className="mc-geo-value">Central lines</text>
+            </g>
+          )}
+          {flights.map(f => {
+            const [x, y] = f.to;
+            return (
+              <g key={f.key} className={`mc-geo-flight ${f.outbound ? 'is-out' : ''}`}>
+                <path d={f.outbound ? flightArc(f.to, f.from) : flightArc(f.from, f.to)} pathLength="1" style={{ strokeWidth: 3.2 * s }} />
+                <circle cx={f.outbound ? f.from[0] : x} cy={f.outbound ? f.from[1] : y} r={12 * s} className="mc-geo-ripple" style={{ strokeWidth: 2 * s, animationDelay: '1100ms' }} />
+              </g>
+            );
+          })}
         </svg>
+        </div>
 
         <div className="mc-geo-zoom">
+          <button aria-label={depth ? 'Show the map flat' : 'Show the map in 3D'} aria-pressed={depth} title={depth ? 'Show the map flat' : 'Tilt the map in 3D'} className={depth ? 'is-on' : ''} onClick={toggleDepth}><Box size={16} /></button>
           <button aria-label="Zoom in" onClick={() => setZoom(z => Math.min(4, z * 1.5))} disabled={zoom >= 4}><Plus size={16} /></button>
           <span>{Math.round(zoom * 100)}%</span>
           <button aria-label="Zoom out" onClick={() => setZoom(z => Math.max(1, z / 1.5))} disabled={zoom <= 1}><Minus size={16} /></button>
@@ -172,6 +244,7 @@ export default function IndiaBranchMap({ branches, rangeLabel }) {
       <footer className="mc-geo-foot">
         <span className="mc-geo-scale"><small>{measure === 'revenue' ? '₹0' : '0'}</small><i /><small>{m.show(ranked[0] || { calls: 0, leads: 0, revenue: 0, conversionRate: 0 })}</small></span>
         {hq && <span className="mc-geo-hqkey"><i />HQ: {hq.name}, central numbers</span>}
+        <span className={`mc-geo-live ${lastMinute ? 'is-on' : ''}`} role="status"><i />{lastMinute ? `${lastMinute} ${lastMinute === 1 ? 'call' : 'calls'} in the last minute` : 'Live: waiting for the next call'}</span>
         <Link to="/reports">Open branch reports</Link>
       </footer>
     </section>

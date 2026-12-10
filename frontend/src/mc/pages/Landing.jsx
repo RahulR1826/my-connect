@@ -1,11 +1,31 @@
 // Public home page: what MY CONNECT is, how a call flows, the ten rules, and who sees what.
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Minus, PhoneIncoming, PhoneOutgoing, Waypoints } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { auth } from '../api';
 import { phone } from '../format';
 import Switchboard from '../Switchboard';
+import { useTilt } from '../useTilt';
+
+/** The switchboard as a physical panel: it rests tilted, leans toward the pointer, and turns to face
+ *  the reader as they scroll into "What happens on every call". The saved-to-CRM card floats above it. */
+function Switchboard3D({ numbers }) {
+  const stage = useRef(null);
+  useTilt(stage, { restX: 12, restY: -14, range: 6, flattenOnScroll: true });
+  return (
+    <div className="mc-sb3d" ref={stage}>
+      <div className="mc-sb3d-body">
+        <i className="mc-sb3d-slab" style={{ '--i': 3 }} aria-hidden="true" />
+        <i className="mc-sb3d-slab" style={{ '--i': 2 }} aria-hidden="true" />
+        <i className="mc-sb3d-slab" style={{ '--i': 1 }} aria-hidden="true" />
+        <Switchboard numbers={numbers} />
+        <i className="mc-sb3d-glare" aria-hidden="true" />
+      </div>
+      <i className="mc-sb3d-floor" aria-hidden="true" />
+    </div>
+  );
+}
 
 const HEADLINE = ['Two numbers', 'Every branch', 'Every call accounted for'];
 
@@ -108,7 +128,7 @@ export default function Landing() {
           </dl>
         </div>
         <div className="mc-land-hero-art">
-          <Switchboard numbers={numbers} />
+          <Switchboard3D numbers={numbers} />
         </div>
       </section>
 

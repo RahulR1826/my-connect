@@ -99,6 +99,10 @@
 .mc-trunk-provider { display: flex; align-items: center; padding: 0 20px; font-size: 12.5px; color: var(--muted); gap: 6px; }
 .mc-mode { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--rule-soft); color: var(--ink); }
 .mc-mode-live { background: #1f7a4d; color: #fff; }
+.mc-theme-switch { align-self: center; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink-2); font-size: 13px; cursor: pointer; transition: border-color .15s, color .15s; }
+.mc-theme-switch:hover { border-color: var(--line); color: var(--ink); }
+.mc-theme-switch + .mc-trunk-me { margin-left: 12px; }
+@media (pointer: coarse) { .mc-theme-switch { height: 44px; padding: 0 14px; } .mc-geo-zoom button { width: 44px; height: 44px; } }
 .mc-trunk-me { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; border-left: 1px solid var(--rule-soft); }
 .mc-ext { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; }
 .mc-ext small { font-weight: 400; color: var(--muted); font-size: 12px; }
@@ -701,6 +705,19 @@ form .mc-handset-call { width: 100%; height: 48px; border-radius: 12px; font-wei
 .mc-sb-caption { margin-top: 14px; padding-top: 12px; border-top: 1px solid #ffffff14; color: #a8b0c9; font-size: 13.5px; line-height: 1.5; min-height: 3em; animation: mc-fade .4s ease-out; }
 .mc-sb.is-compact { padding: 14px; border-radius: 18px; box-shadow: none; background-color: #ffffff08; background-image: none; }
 
+/* ── The switchboard as a 3D panel (landing hero) ─────────────────────────
+   useTilt writes --rx/--ry (pose), --gx/--gy (highlight) and --sx (floor shadow). With reduced motion
+   nothing is written, so the panel sits flat. Three slabs behind it give the panel its thickness. */
+.mc-sb3d { position: relative; perspective: 1300px; perspective-origin: 50% 35%; padding-bottom: 28px; }
+.mc-sb3d-body { position: relative; transform-style: preserve-3d; transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); will-change: transform; }
+.mc-sb3d-slab { position: absolute; inset: 0; border-radius: 24px; transform: translateZ(calc(var(--i) * -6px)); background: color-mix(in srgb, #0a0f24 calc(70% + var(--i) * 10%), #3949d6); box-shadow: 0 0 0 1px #ffffff0a inset; }
+.mc-sb3d .mc-sb { transform-style: preserve-3d; box-shadow: 0 0 0 1px #ffffff12 inset, 0 1px 0 #ffffff1f inset; }
+.mc-sb3d .mc-sb-saved { transform: translateZ(64px) translateY(8px); box-shadow: 0 24px 40px -8px rgba(5, 9, 26, .55), 0 2px 6px rgba(5, 9, 26, .3); }
+.mc-sb3d .mc-sb-saved.is-in { transform: translateZ(64px); }
+.mc-sb3d-glare { position: absolute; inset: 0; border-radius: 24px; pointer-events: none; transform: translateZ(1px); background: radial-gradient(520px circle at var(--gx, 50%) var(--gy, 25%), #ffffff12, transparent 50%); }
+.mc-sb3d-floor { position: absolute; left: 10%; right: 10%; bottom: 0; height: 46px; border-radius: 50%; background: radial-gradient(closest-side, rgba(18, 26, 51, .32), transparent); filter: blur(6px); transform: translateX(var(--sx, 0px)); pointer-events: none; }
+@media (max-width: 560px) { .mc-sb3d-slab, .mc-sb3d-glare { border-radius: 18px; } }
+
 @media (max-width: 980px) {
   .mc-land-hero, .mc-land-head { grid-template-columns: minmax(0, 1fr); }
   .mc-land-hero h1 { max-width: 16ch; }
@@ -1016,6 +1033,29 @@ button.mc-check.is-on { background: var(--good); border-color: var(--good); curs
   .mc-geo-card { position: static; width: auto; max-width: none; margin: 12px; }
   .mc-geo-map { height: 420px; }
 }
+/* 3D view: the map lies back like a table, the land has thickness, and live calls fly up off it. */
+.mc-geo-plane { transform-origin: 50% 62%; transition: transform .5s var(--ease); }
+.mc-geo-stage.is-3d { perspective: 1500px; overflow: hidden; }
+.mc-geo-stage.is-3d .mc-geo-plane { transform: rotateX(calc(34deg + var(--rx, 0deg))) rotateY(var(--ry, 0deg)) scale(.98); transition: none; }
+.mc-geo-extrude { fill: #0a1028; stroke: #2a3772; stroke-width: 1; }
+.mc-geo-stage.is-3d .mc-geo-land { filter: drop-shadow(0 -1px 0 #6f80e0); }
+.mc-geo-exchange-core { fill: var(--signal); }
+.mc-geo-exchange-ring { fill: none; stroke: #f0a30a88; stroke-dasharray: 3 4; }
+.mc-geo-tether { stroke: #f0a30a55; stroke-dasharray: 2 4; fill: none; }
+.mc-geo-flight path { fill: none; stroke: var(--signal); stroke-linecap: round; stroke-dasharray: .22 1; stroke-dashoffset: 1.22; filter: drop-shadow(0 0 4px #f0a30acc); animation: mc-geo-fly 1.2s cubic-bezier(.45, 0, .2, 1) forwards, mc-fade-out .5s 1.9s ease-in forwards; }
+.mc-geo-flight.is-out path { stroke: var(--geo-flow); filter: drop-shadow(0 0 4px #7fd3e8cc); }
+.mc-geo-ripple { fill: none; stroke: var(--signal); opacity: 0; transform-box: fill-box; transform-origin: center; animation: mc-geo-ripple 1.2s ease-out both; }
+.mc-geo-flight.is-out .mc-geo-ripple { stroke: var(--geo-flow); }
+@keyframes mc-geo-fly { to { stroke-dashoffset: 0; } }
+@keyframes mc-geo-ripple { 0% { opacity: .95; transform: scale(.4); } 100% { opacity: 0; transform: scale(2.6); } }
+@keyframes mc-fade-out { to { opacity: 0; } }
+.mc-geo-zoom button.is-on { background: var(--geo-ink); color: var(--geo-bg); }
+.mc-geo-live { display: inline-flex; align-items: center; gap: 8px; }
+.mc-geo-live i { width: 8px; height: 8px; border-radius: 50%; background: #4a5374; }
+.mc-geo-live.is-on { color: var(--geo-ink); }
+.mc-geo-live.is-on i { background: var(--signal); box-shadow: 0 0 0 0 #f0a30a88; animation: mc-geo-beat 1.6s ease-out infinite; }
+@keyframes mc-geo-beat { to { box-shadow: 0 0 0 8px #f0a30a00; } }
+@media (prefers-reduced-motion: reduce) { .mc-geo-flight path { stroke-dasharray: none; opacity: .85; } .mc-geo-ripple { opacity: .8; } }
 @media (prefers-reduced-motion: reduce) { .mc-geo-flow { animation: none; } .mc-geo-rank button i { transition: none; } }
 
 /* ── Phase 6: wrap-up copilot, QA evidence and review, quality page ───────── */
