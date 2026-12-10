@@ -12,7 +12,7 @@ import IndiaBranchMap from '../IndiaBranchMap';
 import {
   CALL_STATUS_LABEL, DISPOSITION_LABEL, ROLE_LABEL, STATUS_LABEL, dueLabel, duration, initials, inr, num, phone, rangeFor, relative,
 } from '../format';
-import { Empty, ErrorNote, Ext, Loading, Panel, PriorityBadge, Signal, useLoad } from '../ui';
+import { Empty, ErrorNote, Ext, Loading, Panel, PriorityBadge, Signal, useLoad, Odometer } from '../ui';
 
 /** Re-run `reload` (at most every few seconds) when a call in scope ends or the AI finishes a review. */
 function useRefreshOnLive(reload) {
@@ -156,7 +156,7 @@ function KpiTiles({ data, rangeLabel, prevLabel }) {
       {tiles.map((t, i) => (
         <div key={t.label} className={`mc-kpi ${t.alert ? 'is-alert' : ''}`} style={{ animationDelay: `${i * 35}ms` }}>
           <small>{t.label}</small>
-          <b>{t.value}</b>
+          <b><Odometer value={t.value} /></b>
           <span className="mc-kpi-sub">{t.sub}</span>
           {t.delta}
         </div>

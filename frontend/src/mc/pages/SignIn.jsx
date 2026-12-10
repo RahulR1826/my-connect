@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Eye, EyeOff, PhoneCall, Waypoints } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -22,6 +22,7 @@ export default function SignIn() {
   const [error, setError] = useState('');
   const [demo, setDemo] = useState(null);
   const [sb, setSb] = useState(null);
+  const card = useRef(null);
 
   useEffect(() => { auth.demoAccounts().then(setDemo).catch(() => setDemo({ enabled: false })); }, []);
   useEffect(() => { auth.switchboard().then(setSb).catch(() => {}); }, []);
@@ -36,6 +37,12 @@ export default function SignIn() {
     } catch (e) {
       setError(errorMessage(e, 'Could not sign in. Check the email and password and try again.'));
       setBusy('');
+      // A wrong password shakes the card: three shrinking shakes over 300ms. Web Animations, so it layers on
+      // top of the card's entrance animation instead of restarting it. Skipped under reduced motion.
+      if (card.current?.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        card.current.animate([0, -10, 9, -7, 5, -2, 0].map(x => ({ transform: `translateX(${x}px)` })),
+          { duration: 300, easing: 'cubic-bezier(.36, .07, .19, .97)', composite: 'add' });
+      }
     }
   };
 
@@ -63,7 +70,7 @@ export default function SignIn() {
 
       <main className="mc-auth-main">
         <Link to="/" className="mc-auth-back"><ArrowLeft size={15} />Back to home</Link>
-        <div className="mc-auth-card">
+        <div className="mc-auth-card" ref={card}>
           <h2 className="mc-display">Sign in to your workspace</h2>
           <p>Use the work email your administrator created for you.</p>
           <form className="mc-stack" onSubmit={e => { e.preventDefault(); signIn(form.email, form.password, 'form'); }}>

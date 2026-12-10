@@ -70,7 +70,7 @@ function DispositionModal({ call, total }) {
       if (canFollowUp && schedule) { body.followUpAt = new Date(when).toISOString(); if (purpose.trim()) body.followUpPurpose = purpose.trim(); }
       if (copilot) body.copilotAction = copilotAction || 'ignored';
       const r = await sp.submitDisposition(call.id, body);
-      toast(r.followUpId ? 'Saved to the CRM, with a follow-up' : 'Saved to the CRM');
+      toast(r.followUpId ? 'Saved to the CRM, with a follow-up' : 'Saved to the CRM', 'success');
     } catch (err) { setError(errorMessage(err)); setBusy(false); }
   };
 

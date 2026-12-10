@@ -34,12 +34,58 @@ export function ToastProvider({ children }) {
     <ToastContext.Provider value={push}>
       {children}
       <div className="mc-root mc-toasts" role="status" aria-live="polite">
-        {toasts.map(t => <div key={t.id} className={`mc-toast ${t.kind === 'error' ? 'mc-toast-error' : ''}`}>{t.message}</div>)}
+        {toasts.map(t => (
+          <div key={t.id} className={`mc-toast ${t.kind === 'error' ? 'mc-toast-error' : ''} ${t.kind === 'success' ? 'mc-toast-success' : ''}`}>
+            {t.kind === 'success' && <SuccessMark />}{t.message}
+          </div>
+        ))}
       </div>
     </ToastContext.Provider>
   );
 }
 export const useToast = () => useContext(ToastContext);
+
+/** The end of a flow gets a real moment: a circle that pops in and a check that draws itself. */
+function SuccessMark() {
+  return (
+    <svg className="mc-success-mark" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+      <circle cx="12" cy="12" r="11" />
+      <path d="M7 12.5l3.2 3.2L17 9" pathLength="1" />
+    </svg>
+  );
+}
+
+// ── Odometer: digits roll to their value ─────────────────────────────────────
+/** Each digit is a column holding 0-9 four times. On first show every column rolls up from 0, the right
+ *  columns spinning more turns and landing 70ms after their left neighbour; later changes roll straight
+ *  to the new digit (a CSS transition, so a change mid-roll retargets smoothly). Non-digits stay still.
+ *  Screen readers get the plain value. Reduced motion: the global rule removes the transition. */
+export function Odometer({ value }) {
+  const text = String(value ?? '');
+  const [ready, setReady] = useState(false);
+  useEffect(() => { const r = requestAnimationFrame(() => setReady(true)); return () => cancelAnimationFrame(r); }, []);
+  let col = 0;
+  return (
+    <span className="mc-odo">
+      <span className="mc-sr">{text}</span>
+      <span className="mc-odo-row" aria-hidden="true">
+        {[...text].map((ch, i) => {
+          if (!/\d/.test(ch)) return <span key={i} className="mc-odo-ch">{ch === ' ' ? '\u00a0' : ch}</span>;
+          const idx = col++;
+          const pos = ready ? Number(ch) + 10 * Math.min(idx, 3) : 0;
+          return (
+            <span key={i} className="mc-odo-col">
+              <span className="mc-odo-strip" style={{ transform: `translateY(${-pos}em)`, transitionDelay: `${idx * 70}ms` }}>
+                {DIGIT_STRIP.map((d, k) => <span key={k}>{d}</span>)}
+              </span>
+            </span>
+          );
+        })}
+      </span>
+    </span>
+  );
+}
+const DIGIT_STRIP = Array.from({ length: 40 }, (_, k) => k % 10);
 
 // ── Basic pieces ─────────────────────────────────────────────────────────────
 export function Button({ variant, size, block, loading, children, className = '', ...rest }) {
