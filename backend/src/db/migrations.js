@@ -200,6 +200,25 @@ export const MIGRATIONS = [
       }
     },
   },
+  {
+    id: '2026-12-08-07-mobile-push',
+    up(db) {
+      // Phase 9: phones registered for push notifications, tied to the session that registered them.
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS push_devices (
+          token         TEXT PRIMARY KEY,
+          user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          session_hash  TEXT NOT NULL,
+          platform      TEXT NOT NULL CHECK (platform IN ('android','ios')),
+          app_version   TEXT,
+          created_at    TEXT NOT NULL,
+          last_seen_at  TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_push_devices_user ON push_devices(user_id);
+        CREATE INDEX IF NOT EXISTS idx_push_devices_session ON push_devices(session_hash);`);
+      addColumn(db, 'follow_ups', 'reminder_sent_at', 'TEXT');
+    },
+  },
 ];
 
 export function runMigrations(db) {

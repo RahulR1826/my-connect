@@ -1,11 +1,68 @@
 # MY CONNECT
 
-Enterprise telecalling ERP and CRM for a multi-branch business. Two central phone numbers serve every
-branch; each employee has their own login and extension; every answered call is recorded, summarised
-and quality-scored by AI; and nothing an employee does on a call gets lost, because the outcome must be
-saved to the CRM before the next call.
+Enterprise telecalling ERP and CRM for a multi-branch business: one central telephony account with two
+central numbers for every branch, an individual login and extension for every employee, automatic call
+recording, a CRM that every call outcome is saved into, role-based dashboards and reports, and an
+employee mobile app.
 
-Built for Innovex CS-03 (sponsor OK BOZ) by Team ATMEN.
+Built for **Innovex CS-03** (sponsor OK BOZ) by Team ATMEN. The official problem statement is in
+[docs/PROBLEM_STATEMENT.md](docs/PROBLEM_STATEMENT.md).
+
+## What is in it
+
+| CS-03 module | What MY CONNECT does |
+|---|---|
+| **A. Super Admin panel** | Organisation dashboard; branches, teams, people, roles and extensions; **Central telephony** (provider, the two central numbers, encrypted credentials, webhook health); global CRM; recordings; consolidated reports; audit log; Compliance Centre. |
+| **B. Branch Admin panel** | Branch people and teams with **auto-generated unique extensions**; **Excel/CSV lead import** with a dry run; assign, distribute (round-robin, least-loaded or workload-aware) and reassign leads; branch calls, recordings, performance, reports and follow-ups. |
+| **C. Team Leader panel** | Team members and their leads, live call board and availability, follow-ups, team performance, conversions and pending work. |
+| **D. Employee web and mobile** | Own login and dashboard; manual and assigned-lead calling; incoming call alerts; lead and customer management; the **outcome form opens by itself when a call ends** and cannot be skipped; follow-ups. Web app plus a **Flutter app** (`mobile/`). |
+| **E. Cloud telephony** | **Exotel**: outgoing calls from the central outgoing number (the employee's mobile rings first, then the customer), incoming calls on the central incoming number routed by extension, lead owner or round robin, automatic recording, live call status over WebSockets. A built-in **simulator** (browser-to-browser voice) for demos without a phone line. |
+| **F. CRM** | One customer database, lead creation and assignment, Excel/CSV import, a full interaction timeline (calls, notes, outcomes, follow-ups, status changes), follow-up scheduling, status and conversion tracking, Do Not Call and consent. |
+| **G. Reports and analytics** | Branch-wise and employee-wise performance, incoming and outgoing, answered/missed/failed, duration, conversions, follow-up productivity, call quality, AI campaign results; **Excel, CSV and PDF export**, every download audited. |
+
+**Beyond the brief (AI):**
+
+- **Call review.** Every recording is transcribed and summarised for the CRM, then scored against a seven-point QA rubric. Our code computes the score from fixed weights, not the model.
+- **Wrap-up copilot.** Suggests the call outcome and next step, quoting evidence from the call. It is advice only; the employee decides.
+- **Lead intelligence.** A next-best-action suggestion for each lead.
+- **ARIA**, the AI voice agent:
+  - outbound campaigns to CRM leads;
+  - overflow for incoming calls when no one is free;
+  - handover to a human.
+
+## The ten business rules
+
+| # | Rule | How it is enforced |
+|---|---|---|
+| 1 | Only the Super Admin manages telephony | Telephony settings routes require `super_admin` |
+| 2 | Only two central numbers | One incoming and one outgoing number, stored once for the organisation |
+| 3 | No branch telephony | Branches have no numbers or accounts; every call uses the central pair |
+| 4 | Individual login and unique extension | Unique email and extension per person, enforced by the database; extensions are generated automatically |
+| 5 | Automatic recording | Every answered call is recorded (Exotel `Record=true`, or the softphone in simulator mode); there is no off switch |
+| 6 | Employees get no recordings | Recording and transcript fields are removed from their API responses; a play attempt returns 403 and is audited |
+| 7 | Recordings for authorised administrators only | Super Admin (all branches) and Branch Admin (own branch); every play is audited |
+| 8 | Disposition opens after disconnection | The call ends in `awaiting_disposition`; a form that cannot be dismissed opens on web and mobile, and the server refuses the next call until it is saved |
+| 9 | Call details and follow-ups saved in the CRM | Saving the outcome updates the call, lead status, timeline and follow-up in one transaction |
+| 10 | Branch data isolated and secure | Every query goes through one scope filter that fails closed; reports, sockets, files and AI jobs use it too. A record from another branch answers 404 |
+
+## Technology
+
+| Layer | Used now |
+|---|---|
+| Web front end | React 19, Vite, React Router, Socket.IO client |
+| Mobile | Flutter (Android built; iOS from the same code, needs a Mac to build) |
+| Back end | Node.js 24 and Express (the problem statement's suggested MERN stack) |
+| Real time | WebSockets (Socket.IO) |
+| Telephony | Exotel (Plivo listed, not implemented) |
+| Push notifications | Firebase Cloud Messaging (HTTP v1), off until a Firebase project is configured |
+| AI | Groq (Whisper transcription, open-weight language model) |
+| Database | SQLite with migrations. **Moving to MySQL 8** |
+| Cache | **Redis: being added** |
+| Files (recordings) | Local disk behind authorised routes. **Moving to private S3-compatible storage** |
+| Hosting | Docker; Render blueprint included (AWS-equivalent) |
+
+The problem statement's technical requirements name MySQL 8, Redis and private S3-compatible storage. That
+work is in progress on a separate branch and lands here only once the full test suite passes on it.
 
 ## Try it
 
@@ -20,70 +77,49 @@ uses the password `Demo@1234` and an address `<name>@myconnect.demo`:
 
 | Who | Sign in as | Sees |
 |---|---|---|
-| Super Admin | `superadmin` | All branches, central telephony, AI studio |
+| Super Admin | `superadmin` | All branches, central telephony, AI studio, Compliance Centre |
 | Branch Admin, Chennai | `chennai.admin` | Chennai only, including recordings |
 | Team Leader, Chennai sales | `chennai.tl` | Own team |
 | Employee, Chennai | `priya` (ext 1009) | Own leads, calls and follow-ups |
 
-To make a call without a real phone line, open **/phone** in a second browser window. It is a
-customer handset: give it a number, then dial a central number (and optionally an extension) to call in,
-or wait for an employee to call it.
+**Calling without a phone line:** open **/phone** in a second browser window. It is a customer handset.
+Give it a number, then either dial a central number (optionally with an extension) to call in, or wait
+for an employee to call it.
 
-## What it does
+**Real phone calls:** a Super Admin switches **Central telephony** to **Exotel**. See
+[docs/telephony/EXOTEL_SETUP.md](docs/telephony/EXOTEL_SETUP.md). Outgoing calls and recordings were
+verified on an Exotel trial account on 8 December 2026. Incoming routing over Exotel is built and tested
+against a simulated Exotel, and still needs a live test.
 
-- **Calling hub.** Click-to-call from any lead, an in-browser softphone (WebRTC audio, Socket.IO
-  signalling), incoming call routing (dialled extension, then the lead's owner, then the longest-idle
-  person in the branch), cold transfer within a branch, missed-call follow-ups, and a live board for
-  supervisors.
-- **CRM.** Leads imported from Excel or CSV, assignment, status pipeline, timeline, follow-ups with
-  overdue tracking, Do Not Call.
-- **ERP.** Branches, teams, people and extensions, central telephony settings, and an audit log of
-  every sensitive action.
-- **Reports.** Agent performance, call log, outcomes, lead pipeline, follow-ups, call quality and branch
-  comparison, previewed on screen and downloaded as CSV, Excel or PDF. Every download is audited.
-- **AI call review.** Each recording is transcribed (Groq Whisper) and the language model writes a CRM
-  summary, judges the customer's mood and checks the call against a seven-point rubric. The score is
-  computed from fixed weights, not by the model, and a compliance miss caps it at 40.
+**Mobile app:** see [docs/MOBILE.md](docs/MOBILE.md).
 
-## The ten CS-03 rules
+## Honest limits
 
-| # | Rule | How it is enforced |
-|---|---|---|
-| 1 | Only the Super Admin manages telephony | `/api/telephony-config` writes require `super_admin` |
-| 2 | Exactly two central numbers | One incoming and one outgoing number, stored once for the organisation |
-| 3 | No branch telephony | Branches have no numbers; every call uses the central pair |
-| 4 | Unique login and extension | Unique email and extension per person, checked in the database |
-| 5 | Automatic recording | The softphone records every answered call and uploads it; there is no off switch |
-| 6 | Employees get no recordings | Recording and transcript fields are stripped from their responses; a play attempt returns 403 and is audited |
-| 7 | Recordings for administrators only | Super Admin (all) and Branch Admin (own branch); every play is audited |
-| 8 | Disposition after hangup | The call ends in `awaiting_disposition`; a form that cannot be dismissed opens and blocks the next call |
-| 9 | Call details and follow-ups in the CRM | The disposition updates the lead status, timeline and follow-ups in one transaction |
-| 10 | Branch isolation | Every query goes through one scope filter that fails closed; reports and sockets use it too |
+- **Simulator mode:** the calling hub uses no phone network. The customer is the `/phone` web page.
+- **Transfers:** these work in simulator mode. Exotel's click-to-call API has no live transfer, so the app refuses a transfer on Exotel calls rather than faking one.
+- **Mobile calling:** the app calls through Exotel only. In simulator mode it sends employees to the web app, because the simulator needs browser audio.
+- **Push notifications:** these need a Firebase project. Without one, the app updates only while it is open.
+- **ARIA:** campaigns and inbound overflow are tested with simulated providers. They have not yet been run on a live line.
+- **Plivo** is not implemented.
+
+The full requirement-by-requirement status is in
+[docs/IMPLEMENTATION_AUDIT.md](docs/IMPLEMENTATION_AUDIT.md).
 
 ## Configuration
 
-Copy `backend/.env.example` to `backend/.env`. Everything works without keys except the AI features:
+Copy `backend/.env.example` to `backend/.env`. Everything works without keys except the AI features and
+push notifications:
 
-- `LLM_API_KEY` (Groq) turns on call summaries, QA scoring and the AI studio. Without it, recordings are
-  kept and marked "Not scored".
+- `LLM_API_KEY` (Groq) switches on call summaries, QA scoring, the copilot and ARIA.
 - `DEMO_MODE=false` disables the seed data and demo logins.
-- `DATABASE_PATH` and `RECORDINGS_DIR` default to `backend/data/`.
-- `NGROK_ENABLED=true` (or `PUBLIC_URL`) is only needed for the Twilio-based AI campaigns.
+- `TELEPHONY_ENCRYPTION_KEY` encrypts the Exotel credentials saved in the app.
+- `FCM_SERVICE_ACCOUNT_FILE` switches on push notifications to the mobile app.
 
-### Live calls (Exotel)
-
-The calling hub runs in **Simulator** mode by default: real voice between two browsers, no phone network.
-To place real phone calls, a Super Admin switches **Central telephony** to **Exotel (live)**; Exotel then
-rings the employee's own mobile and connects the customer. This is built and tested against a fake
-Exotel server but has not yet been run against a real Exotel account. See
-[docs/telephony/EXOTEL_SETUP.md](docs/telephony/EXOTEL_SETUP.md) and
-[docs/IMPLEMENTATION_AUDIT.md](docs/IMPLEMENTATION_AUDIT.md) for exactly what works.
-
-Never commit `.env`, `serviceAccountKey.json` or anything under `backend/data/`.
+Never commit `.env`, `serviceAccountKey.json`, a Firebase service account or anything under `backend/data/`.
 
 ## Deploy
 
-In production the backend serves the built web app, so the app, the API and the real-time socket share
+In production, the back end serves the built web app. The app, the API and the WebSocket therefore share
 one origin and one HTTPS certificate.
 
 ```powershell
@@ -92,24 +128,23 @@ cd backend
 npm start
 ```
 
-Or use the `Dockerfile` (one container, data in `/data`), or the `render.yaml` blueprint on Render
-(Docker runtime with a persistent disk for the database and recordings; add `LLM_API_KEY` in the
-dashboard). Call audio between two browsers on different networks (for example a phone on mobile data) needs
-a TURN relay: set `TURN_URLS`, `TURN_USERNAME` and `TURN_CREDENTIAL`, and both ends of a call receive
-them when they connect. On one network, or on one machine, STUN alone works.
+You can also use the `Dockerfile` or the `render.yaml` blueprint. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)
+and [docs/OPERATIONS.md](docs/OPERATIONS.md) for backups. Simulator calls between different networks need a
+TURN relay (`TURN_URLS`, `TURN_USERNAME`, `TURN_CREDENTIAL`).
 
-## Architecture
+## Security
 
-- **Frontend:** React 19, Vite, React Router, socket.io-client, lucide icons. The MY CONNECT screens are
-  in `frontend/src/mc/`.
-- **Backend:** Node 24, Express, better-sqlite3, Socket.IO, ExcelJS and PDFKit.
-  - `backend/src/auth/`: sessions and the branch scope.
-  - `backend/src/telephony/`: the live call engine, routing and signalling.
-  - `backend/src/repositories/`: data access.
-  - `backend/src/reports/`: the report catalogue and exporters.
-  - `backend/src/ai/`: call intelligence.
-- **AI studio** (Super Admin, under `/ai`): the earlier NexusCall voice agent and Twilio AI campaigns. See
-  [DEMO_RUNBOOK.md](DEMO_RUNBOOK.md).
+The security measures are described in [docs/SECURITY.md](docs/SECURITY.md):
+
+- **Passwords and sessions:** passwords are hashed with scrypt. Sessions are hashed, and the cookie is HttpOnly and SameSite. The mobile app uses a bearer token.
+- **Request protection:** CSRF origin checks, security headers with a content security policy, and rate limits on sign-in.
+- **Provider webhooks:** each webhook carries a secret token.
+- **Credentials:** provider credentials are encrypted.
+- **Data protection:**
+  - one branch scope filter on every query;
+  - recording access limited and audited;
+  - Do Not Call enforced before every outbound call;
+  - retention controls.
 
 ## Tests
 
@@ -117,12 +152,5 @@ them when they connect. On one network, or on one machine, STUN alone works.
 npm test
 ```
 
-The suite runs on temporary databases with simulated providers; it never reads `.env`, spends API
-credits or places calls. Areas covered:
-
-- Branch isolation for every role.
-- The disposition gate.
-- Recording access.
-- Inbound routing, transfer and missed calls.
-- Reports and exports, including CSV formula injection.
-- The AI scoring pipeline.
+There are 147 back-end tests, 116 API tests and 9 mobile app tests (`cd mobile; flutter test`). They run
+on temporary databases with simulated providers, and never read `.env`, spend API credits or place calls.

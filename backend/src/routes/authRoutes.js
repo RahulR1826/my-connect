@@ -6,6 +6,7 @@ import {
 } from '../auth/index.js';
 import { hashPassword, validatePassword, verifyPassword } from '../auth/passwords.js';
 import { audit } from '../services/auditService.js';
+import { forgetSessionDevices, registerDevice, unregisterDevice } from '../services/pushService.js';
 import { presence } from '../telephony/hub.js';
 import { assertNotDemoAccount } from '../services/demoGuard.js';
 import { DEMO_PASSWORD, demoAccounts, demoModeEnabled } from '../db/seed.js';
@@ -55,6 +56,7 @@ router.post('/login', handle(async (req, res) => {
 }));
 
 router.post('/logout', handle((req, res) => {
+  forgetSessionDevices(tokenFromRequest(req)); // the phone stops getting notifications
   destroySession(tokenFromRequest(req));
   setSessionCookie(req, res, '', 0);
   res.json({ ok: true });
@@ -66,6 +68,13 @@ router.get('/status', (req, res) => res.json({ hasOwner: true }));
 router.get('/me', requireAuth, handle((req, res) => {
   res.json({ user: userProfile(req.user.id) });
 }));
+
+// Phase 9: the mobile app registers its push token for this session (Bearer auth); sign-out removes it.
+router.post('/me/devices', requireAuth, handle((req, res) => {
+  const b = req.body || {};
+  res.status(201).json(registerDevice(req.user, tokenFromRequest(req), { token: b.token, platform: b.platform, appVersion: b.appVersion }));
+}));
+router.delete('/me/devices/:token', requireAuth, handle((req, res) => res.json({ removed: unregisterDevice(req.user, req.params.token) })));
 
 // Agents set themselves Available / On break / Offline. Ringing, on-call and wrap-up are set by the call system.
 router.put('/me/agent-status', requireAuth, handle((req, res) => {

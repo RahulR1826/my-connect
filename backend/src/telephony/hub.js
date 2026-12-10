@@ -25,7 +25,13 @@ export function removeAgentSocket(userId, socketId) {
 export const isConnected = userId => (agentSockets.get(userId)?.size || 0) > 0;
 export const ownsSocket = (userId, socketId) => Boolean(socketId && agentSockets.get(userId)?.has(socketId));
 
-export function toUser(userId, event, data) { if (io && userId) io.to(`user:${userId}`).emit(event, data); }
+let userEventListener = null;
+/** Phase 9: the push service listens here, so a call that rings a user's screen also reaches their phone. */
+export function setUserEventListener(fn) { userEventListener = fn; }
+export function toUser(userId, event, data) {
+  if (io && userId) io.to(`user:${userId}`).emit(event, data);
+  if (userEventListener && userId) { try { userEventListener(userId, event, data); } catch { /* push must never break a call */ } }
+}
 export function toSocket(socketId, event, data) { if (io && socketId) io.to(socketId).emit(event, data); }
 export function toCustomer(socketId, event, data) { if (io && socketId) io.of('/customer').to(socketId).emit(event, data); }
 

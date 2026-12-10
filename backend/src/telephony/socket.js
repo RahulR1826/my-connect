@@ -44,6 +44,12 @@ export function attachRealtime(httpServer) {
     if (user.role === 'super_admin') socket.join('org');
     if (user.role === 'branch_admin' && user.branchId) socket.join(`branch:${user.branchId}`);
     if (user.role === 'team_leader' && user.teamId) socket.join(`team:${user.teamId}`);
+    // Phase 9: the mobile app listens for events only. It has no browser audio, so it must not count as a softphone
+    // (the simulator would ring a device that cannot answer), and closing the app must not mark the person offline.
+    if (socket.handshake.auth?.client === 'mobile') {
+      socket.emit('hello', { socketId: socket.id, live: calls.softphoneState(user.id), mobile: true });
+      return;
+    }
     clearTimeout(offlineTimers.get(user.id));
     offlineTimers.delete(user.id);
     hub.addAgentSocket(user.id, socket.id);

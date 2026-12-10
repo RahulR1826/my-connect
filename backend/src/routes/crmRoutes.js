@@ -6,6 +6,7 @@ import * as leads from '../repositories/leadRepository.js';
 import * as followUps from '../repositories/followUpRepository.js';
 import { MAX_IMPORT_BYTES, parseLeadFile } from '../services/leadImportService.js';
 import { audit } from '../services/auditService.js';
+import { notifyAssigned } from '../services/pushService.js';
 import { decidePriority, decisionStats, recommendLead, recommendMany } from '../ai/leadIntelligence.js';
 import { handle, httpError } from '../utils/httpError.js';
 import { email, idList, isoDate, money, onlyKeys, oneOf, pagination, phone, text } from '../utils/validate.js';
@@ -127,6 +128,7 @@ router.post('/leads/assign', requireRole(...MANAGERS), handle((req, res) => {
   const assigneeId = b.assigneeId === null ? null : text(b.assigneeId, 'Assignee', { required: true, max: 64 });
   const result = leads.assignLeads(req.scope, idList(b.leadIds, 'leadIds'), assigneeId);
   audit(req, 'lead.assigned', { entity: 'lead', detail: { count: result.assigned, assigneeId } });
+  if (assigneeId && assigneeId !== req.user.id) notifyAssigned([[assigneeId, result.assigned]]);
   res.json(result);
 }));
 
@@ -146,6 +148,11 @@ router.post('/leads/distribute', requireRole(...MANAGERS), handle((req, res) => 
   });
   if (result.dryRun) return res.json(result);
   audit(req, 'lead.distributed', { entity: 'lead', detail: { count: result.distributed, strategy: result.strategy, balance: result.balance, unplaced: result.unplaced?.length, conflicts: result.conflicts?.length } });
+  const counts = new Map();
+  if (result.assignments) for (const a of result.assignments) counts.set(a.employeeId, (counts.get(a.employeeId) || 0) + 1);
+  else for (const p of result.perEmployee || []) counts.set(p.employeeId, p.assigned);
+  counts.delete(req.user.id);
+  notifyAssigned(counts);
   res.json(result);
 }));
 
