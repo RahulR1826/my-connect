@@ -69,11 +69,11 @@ export default function SignIn() {
           <form className="mc-stack" onSubmit={e => { e.preventDefault(); signIn(form.email, form.password, 'form'); }}>
             <ErrorNote error={error} />
             <Field label="Work email">
-              <input className="mc-input" type="email" autoComplete="username" required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@company.in" />
+              <input className="mc-input" type="email" name="email" autoComplete="username" spellCheck={false} required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })} placeholder="you@company.in" />
             </Field>
             <Field label="Password">
               <div style={{ position: 'relative' }}>
-                <input className="mc-input" style={{ paddingRight: 44 }} type={show ? 'text' : 'password'} autoComplete="current-password" required maxLength={128} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
+                <input className="mc-input" style={{ paddingRight: 44 }} type={show ? 'text' : 'password'} name="password" autoComplete="current-password" required maxLength={128} value={form.password} onChange={e => setForm({ ...form, password: e.target.value })} />
                 <button type="button" className="mc-x mc-auth-eye" aria-label={show ? 'Hide password' : 'Show password'} onClick={() => setShow(!show)}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button>
               </div>
             </Field>

@@ -126,16 +126,16 @@ export default function CustomerPhone() {
       </div>
 
       <div className="mc-handset" aria-label="Simulated phone">
-        <div className="mc-handset-bar"><span>{handset ? fmt(handset.phone) : 'No number'}</span><span className={`mc-dot ${online ? 'is-on' : ''}`} title={online ? 'Connected' : 'Offline'} /></div>
+        <div className="mc-handset-bar"><span>{handset ? fmt(handset.phone) : 'No number'}</span><span className={`mc-dot ${online ? 'is-on' : ''}`} title={online ? 'Connected' : 'Offline'} aria-hidden="true" /><span className="mc-sr" role="status">{online ? 'Connected' : 'Offline'}</span></div>
 
         {screen === 'setup' && (
           <form className="mc-handset-screen" onSubmit={register}>
             <Smartphone size={28} className="mc-handset-icon" />
             <h2>Whose phone is this?</h2>
-            <p>Enter the customer's number. Use a lead's number and the employee sees their name and history.</p>
-            <input className="mc-handset-input" inputMode="tel" required placeholder="+91 98765 43210" value={number} onChange={e => setNumber(e.target.value)} aria-label="This phone's number" />
+            <p>Enter the customer’s number. Use a lead’s number and the employee sees their name and history.</p>
+            <input className="mc-handset-input" type="tel" name="handset-phone" autoComplete="off" inputMode="tel" required placeholder="+91 98765 43210" value={number} onChange={e => setNumber(e.target.value)} aria-label="This phone's number" />
             <label className="mc-handset-check"><input type="checkbox" checked={anyNumber} onChange={e => setAnyNumber(e.target.checked)} />Also ring for calls to any other number</label>
-            {error && <p className="mc-handset-error">{error}</p>}
+            {error && <p className="mc-handset-error" role="alert">{error}</p>}
             <button className="mc-handset-call" type="submit" disabled={!online}>Use this number</button>
           </form>
         )}
@@ -152,8 +152,8 @@ export default function CustomerPhone() {
               <button className="mc-handset-call" type="button" onClick={dial} aria-label="Call"><Phone size={22} /></button>
               <button className="mc-handset-del" type="button" onClick={() => setDigits(d => d.slice(0, -1))} aria-label="Delete digit" disabled={!digits}><Delete size={20} /></button>
             </div>
-            {error && <p className="mc-handset-error">{error}</p>}
-            <button className="mc-handset-link" type="button" onClick={() => { setScreen('setup'); localStorage.removeItem(STORE); }}>Change this phone's number</button>
+            {error && <p className="mc-handset-error" role="alert">{error}</p>}
+            <button className="mc-handset-link" type="button" onClick={() => { setScreen('setup'); localStorage.removeItem(STORE); }}>Change this phone’s number</button>
           </div>
         )}
 
@@ -185,7 +185,7 @@ export default function CustomerPhone() {
             <h2 className="mc-handset-big">{agent?.name || 'MY CONNECT'}</h2>
             <p>{agent?.extension ? `Extension ${agent.extension}` : ''}</p>
             <p className="mc-handset-note">This call is recorded for quality.</p>
-            {silentMic && <p className="mc-handset-error">No microphone found: the employee can't hear you.</p>}
+            {silentMic && <p className="mc-handset-error">No microphone found: the employee can’t hear you.</p>}
             <div className="mc-handset-row is-pair">
               <button className={`mc-handset-mute ${muted ? 'is-on' : ''}`} type="button" onClick={toggleMute} aria-pressed={muted} aria-label={muted ? 'Unmute' : 'Mute'}>{muted ? <MicOff size={20} /> : <Mic size={20} />}</button>
               <button className="mc-handset-end" type="button" onClick={hangup} aria-label="Hang up"><PhoneOff size={22} /></button>

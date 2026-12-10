@@ -78,6 +78,7 @@ export default function Landing() {
 
   return (
     <div className="mc-root mc-land">
+      <a href="#mc-main" className="mc-skip">Skip to content</a>
       <header className="mc-land-nav">
         <Link to="/" className="mc-land-brand"><span className="mc-logo"><Waypoints size={17} /></span>MY CONNECT</Link>
         <nav aria-label="Sections">
@@ -91,6 +92,7 @@ export default function Landing() {
         </div>
       </header>
 
+      <main id="mc-main" tabIndex={-1}>
       <section className="mc-land-hero">
         <div className="mc-land-hero-copy">
           <RiseHeadline lines={HEADLINE} />
@@ -148,7 +150,7 @@ export default function Landing() {
                   <th scope="row">{cap}</th>
                   {cells.map((c, i) => (
                     <td key={i}>
-                      {c === true ? <Check size={17} className="is-yes" aria-label="Yes" /> : c === false ? <Minus size={17} className="is-no" aria-label="No" /> : <span>{c}</span>}
+                      {c === true ? <Check size={17} className="is-yes" role="img" aria-label="Yes" /> : c === false ? <Minus size={17} className="is-no" role="img" aria-label="No" /> : <span>{c}</span>}
                     </td>
                   ))}
                 </tr>
@@ -168,6 +170,7 @@ export default function Landing() {
           <a href="/phone" target="_blank" rel="noopener" className="mc-btn mc-btn-lg mc-btn-ghost-dark">Open the customer phone</a>
         </div>
       </section>
+      </main>
 
       <footer className="mc-land-foot">
         <span className="mc-land-brand is-small"><span className="mc-logo"><Waypoints size={14} /></span>MY CONNECT</span>
