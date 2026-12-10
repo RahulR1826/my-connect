@@ -87,8 +87,8 @@ for an employee to call it.
 
 **Real phone calls:** a Super Admin switches **Central telephony** to **Exotel**. See
 [docs/telephony/EXOTEL_SETUP.md](docs/telephony/EXOTEL_SETUP.md). Outgoing calls and recordings were
-verified on an Exotel trial account on 8 December 2026. Incoming routing over Exotel is built and tested
-against a simulated Exotel, and still needs a live test.
+verified on an Exotel trial account on 8 December 2026. Incoming calls were verified on 10 December 2026:
+a call to the central incoming number, routed by extension, rang the employee's mobile.
 
 **Mobile app:** see [docs/MOBILE.md](docs/MOBILE.md).
 
@@ -98,7 +98,7 @@ against a simulated Exotel, and still needs a live test.
 - **Transfers:** these work in simulator mode. Exotel's click-to-call API has no live transfer, so the app refuses a transfer on Exotel calls rather than faking one.
 - **Mobile calling:** the app calls through Exotel only. In simulator mode it sends employees to the web app, because the simulator needs browser audio.
 - **Push notifications:** these need a Firebase project. Without one, the app updates only while it is open.
-- **ARIA:** campaigns and inbound overflow are tested with simulated providers. They have not yet been run on a live line.
+- **ARIA:** campaigns and inbound overflow (over the Exotel Voicebot or ARIA's Twilio number) are tested with simulated providers. They have not yet been run on a live line.
 - **Plivo** is not implemented.
 
 The full requirement-by-requirement status is in
