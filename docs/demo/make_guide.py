@@ -245,8 +245,8 @@ story += [P('Part 4. Reference', 'h1'), P('Numbers in the demo data', 'h2'),
                  ['A menu item is missing', 'That role is not allowed to see it. That is expected; check the role in Part 1.'],
                  ['Signed in as the wrong person', 'Top right > Sign out, then click the right name.']], [70 * mm, 104 * mm]),
           P('Issues found', 'h2'),
-          table([['Test', 'Time', 'What happened (and a screenshot if you can)']] + [['', '', ''] for _ in range(8)],
-                [20 * mm, 22 * mm, 132 * mm], zebra=False, heights=[None] + [13 * mm] * 8)]
+          table([['Test', 'Time', 'What happened (and a screenshot if you can)']] + [['', '', ''] for _ in range(7)],
+                [20 * mm, 22 * mm, 132 * mm], zebra=False, heights=[None] + [13 * mm] * 7)]
 
 doc = SimpleDocTemplate(OUT, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=17 * mm,
                         title='MY CONNECT: test guide and demo script', author='Team ATMEN')
