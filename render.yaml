@@ -1,17 +1,16 @@
 # Render blueprint: one web service from the Dockerfile plus a Render Key Value (Redis) instance.
 # MySQL 8 is external (Aiven, AWS RDS, Google Cloud SQL, or your own server): set MYSQL_URL with ?ssl=true.
-# Recordings go to a private S3-compatible bucket when S3_* is set, otherwise to the disk below.
+# Recordings go to a private S3-compatible bucket when S3_* is set, otherwise to the container's disk.
 # Secrets are set in the Render dashboard (sync: false).
 services:
   - type: web
     name: myconnect
     runtime: docker
-    plan: starter            # persistent disks need a paid instance; on free, data resets on each deploy
+    # Free plan: no persistent disk (local recordings are lost on each deploy unless S3_* is set) and the
+    # service sleeps after 15 idle minutes. For always-on live calls use plan: starter and add back a disk:
+    #   disk: { name: myconnect-data, mountPath: /data, sizeGB: 1 }
+    plan: free
     healthCheckPath: /api/health
-    disk:
-      name: myconnect-data
-      mountPath: /data
-      sizeGB: 1
     envVars:
       - key: MYSQL_URL
         sync: false
@@ -73,6 +72,12 @@ services:
       - key: EXOTEL_WEBHOOK_TOKEN
         generateValue: true
       - key: LIVE_CALL_ALLOWLIST
+        sync: false
+      - key: EXOTEL_DIAL_WHOM_FORMAT
+        value: json
+      - key: DEMO_ALLOW_TELEPHONY_CHANGES
+        value: "true"
+      - key: ELEVEN_VOICE_ID
         sync: false
 
   - type: keyvalue

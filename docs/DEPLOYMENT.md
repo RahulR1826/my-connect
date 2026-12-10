@@ -11,8 +11,9 @@ One service serves the web app, the API and the websocket from one origin.
      Block all public access, and create an access key limited to `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`
      and `s3:ListBucket` on that bucket only.
 2. New → Blueprint → this repository. `render.yaml` creates the Docker web service and a Redis (Key Value)
-   instance wired to it as `REDIS_URL`. The 1 GB disk at `/data` is only used for recordings when no bucket is set
-   (needs the paid Starter plan).
+   instance wired to it as `REDIS_URL`. Both are on Render's free plan: the web service sleeps after 15 idle minutes
+   (keep it awake with an uptime monitor on `/api/health` every 10 minutes) and has no persistent disk, so set a
+   bucket to keep recordings. For always-on service use `plan: starter` with a disk at `/data`.
 3. Set the secrets in the dashboard:
    - `MYSQL_URL` (required). The schema is created on first start.
    - `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` (and `S3_ENDPOINT`, `S3_FORCE_PATH_STYLE` for non-AWS stores).
