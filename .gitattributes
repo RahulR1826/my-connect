@@ -1,0 +1,2 @@
+# Never convert line endings in binary documents (reportlab writes ASCII-only PDFs that git would treat as text).
+*.pdf binary
