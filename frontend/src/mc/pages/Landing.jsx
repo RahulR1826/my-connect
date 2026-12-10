@@ -1,11 +1,40 @@
 // Public home page: what MY CONNECT is, how a call flows, the ten rules, and who sees what.
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, Minus, PhoneIncoming, PhoneOutgoing, Waypoints } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { auth } from '../api';
 import { phone } from '../format';
 import Switchboard from '../Switchboard';
+
+const HEADLINE = ['Two numbers', 'Every branch', 'Every call accounted for'];
+
+/** Mask rise: each letter rises out of its word's mask with a small tilt that straightens out.
+ *  Letters 26ms apart, each line 140ms behind the one before. Screen readers get the sentence once
+ *  from aria-label; reduced motion shows it still (the global rule in styles.css removes animations). */
+function RiseHeadline({ lines }) {
+  return (
+    <h1 className="mc-rise" aria-label={lines.map(l => `${l}.`).join(' ')}>
+      {lines.map((line, li) => {
+        let n = 0;
+        const delay = () => ({ '--d': `${li * 140 + (n++) * 26}ms` });
+        const words = line.split(' ');
+        return (
+          <span key={line} className="mc-land-h1-line" aria-hidden="true">
+            {words.map((w, wi) => (
+              <Fragment key={wi}>
+                <span className="mc-rise-word">
+                  {[...w].map((ch, ci) => <span key={ci} className="mc-rise-ch" style={delay()}>{ch}</span>)}
+                  {wi === words.length - 1 && <span className="mc-stop mc-rise-ch" style={delay()} />}
+                </span>{' '}
+              </Fragment>
+            ))}
+          </span>
+        );
+      })}
+    </h1>
+  );
+}
 
 const FLOW = [
   ['It rings the right person', 'The dialled extension first, then the customer’s owner, then whoever in that branch has been free the longest.'],
@@ -64,7 +93,7 @@ export default function Landing() {
 
       <section className="mc-land-hero">
         <div className="mc-land-hero-copy">
-          <h1>{['Two numbers', 'Every branch', 'Every call accounted for'].map(t => <span key={t} className="mc-land-h1-line">{t}<span className="mc-stop" aria-hidden="true" /><span className="mc-sr">.</span> </span>)}</h1>
+          <RiseHeadline lines={HEADLINE} />
           <p>MY CONNECT runs a company’s telecalling from one switchboard. Customers call one number, employees answer on their own extensions, and nothing said on a call is lost, because its outcome reaches the CRM before the next call starts.</p>
           <div className="mc-land-ctas">
             <Link to={primary.to} className="mc-btn mc-btn-primary mc-btn-lg">{primary.label}</Link>

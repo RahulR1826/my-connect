@@ -605,6 +605,10 @@ form .mc-handset-call { width: 100%; height: 48px; border-radius: 12px; font-wei
 .mc-land-hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: clamp(28px, 4vw, 64px); align-items: center; max-width: 1320px; margin: 0 auto; padding: clamp(28px, 5vw, 72px) clamp(20px, 5vw, 64px) clamp(48px, 6vw, 88px); }
 .mc-land-hero h1 { font-size: clamp(40px, 5.2vw, 66px); line-height: 1.02; letter-spacing: -0.035em; font-weight: 800; max-width: 13ch; }
 .mc-land-hero h1 .mc-land-h1-line { display: inline; }
+.mc-rise .mc-rise-word { display: inline-block; overflow: hidden; vertical-align: top; padding: 0 .04em .16em 0; margin: 0 -.04em -.16em 0; }
+.mc-rise .mc-rise-ch { display: inline-block; transform-origin: 0 100%; animation: mc-rise 620ms cubic-bezier(.16, 1, .3, 1) var(--d, 0ms) both; }
+.mc-rise .mc-stop.mc-rise-ch { vertical-align: baseline; }
+@keyframes mc-rise { from { transform: translateY(110%) rotate(9deg); } }
 .mc-root .mc-stop { display: inline-block; width: .15em; height: .15em; margin-left: .07em; border-radius: 2px; background: var(--signal); vertical-align: baseline; }
 .mc-land-hero-copy > p { margin-top: 22px; font-size: 17px; line-height: 1.6; color: var(--ink-2); max-width: 52ch; }
 .mc-land-ctas { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 30px; }
