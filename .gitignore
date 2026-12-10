@@ -24,3 +24,6 @@ dist-ssr/
 
 # Firebase service account for push (secret)
 fcm-service-account*.json
+
+# Local Claude Code settings
+.claude/
