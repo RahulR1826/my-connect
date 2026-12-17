@@ -10,6 +10,7 @@ import { handleAriaStatus, overflowReady } from '../aria/exotelTransport.js';
 import { getOverflowSettings, overflowDecision } from '../aria/overflow.js';
 import { getKillSwitch } from '../aria/campaignCrm.js';
 import { recordWebhookReceived } from '../repositories/telephonyConfigRepository.js';
+import { publicCallMenu } from '../services/callMenuService.js';
 import { logger } from '../utils/logger.js';
 
 const router = Router();
@@ -80,6 +81,20 @@ router.all('/dial-whom', verify, safely(async (req, res) => {
   }
   res.status(200).type('text/plain').send(r.number || '');
 }));
+
+// Gather applet (call menu), "configure parameters dynamically by providing a URL": Exotel GETs this at the start of
+// the flow and speaks the greeting; the key pressed reaches the Connect applet's dial-whom URL as `digits`.
+// Built from the menu saved on Telephony, so a change there applies to the next call. Always a valid reply
+// (Exotel allows 5 seconds and needs JSON with gather_prompt): menu off or any error → "please stay on the line".
+router.get('/gather', verify, async (req, res) => {
+  (await recordWebhookReceived().catch(() => {}));
+  let menu = null;
+  try { menu = (await publicCallMenu()); } catch (e) { logger.warn(`Call menu unavailable for Exotel: ${e.message}`); }
+  if (menu?.enabled) {
+    return res.status(200).json({ gather_prompt: { text: menu.greeting }, max_input_digits: 1, finish_on_key: '', input_timeout: 5, repeat_menu: 1 });
+  }
+  res.status(200).json({ gather_prompt: { text: 'Welcome to MY CONNECT. Please stay on the line while we connect you.' }, max_input_digits: 1, finish_on_key: '', input_timeout: 1, repeat_menu: 0 });
+});
 
 // Passthru applet placed after Connect: reports what happened. 200 for a person answered or a missed call
 // (flow goes to Hangup or a "we will call you back" greeting); 302 when ARIA takes the call (flow goes to the

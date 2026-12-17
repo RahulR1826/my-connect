@@ -18,6 +18,7 @@ export function publicUser(row) {
     branchId: row.branch_id || null, teamId: row.team_id || null,
     extension: row.extension, phone: row.phone || null,
     agentStatus: row.agent_status, isActive: Boolean(row.is_active),
+    leaveUntil: row.leave_until && Date.parse(row.leave_until) > Date.now() ? row.leave_until : null,
     lastLoginAt: row.last_login_at || null, createdAt: row.created_at,
   };
 }

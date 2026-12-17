@@ -86,9 +86,13 @@ export async function recordAriaCall(input) {
     const inbound = input.direction === 'inbound';
     const parent = input.parentCallId ? (await db.prepare('SELECT id, lead_id, branch_id FROM calls WHERE id = ?').get(input.parentCallId)) : null;
     const { lead, created } = (await resolveLead(db, { leadId: input.leadId || parent?.lead_id, phone, name: input.customerName, company: input.customerCompany, branchId: parent?.branch_id, inbound }));
+    // A callback the customer confirmed with ARIA for a person on the team (preferred time, or "any time").
+    const team = input.teamFollowUp || null;
+    const teamDue = team ? (team.dueAt && !Number.isNaN(Date.parse(team.dueAt)) ? team.dueAt : nowIso()) : null;
     const disposition = answered
-      ? (customerSpoke ? dispositionForIntent(input.intent, { callbackDueAt: input.callbackDueAt }) : null)
+      ? (team ? 'callback_requested' : customerSpoke ? dispositionForIntent(input.intent, { callbackDueAt: input.callbackDueAt }) : null)
       : UNANSWERED_DISPOSITION[status] || null;
+    let followUpNote = null;
 
     const cfg = (await getTelephonyConfig());
     const central = provider === 'twilio' ? (normalizeNumber(process.env.TWILIO_PHONE_NUMBER || '') || cfg?.outgoingNumber) : cfg?.outgoingNumber;
@@ -115,7 +119,7 @@ export async function recordAriaCall(input) {
       // The unanswered human call now belongs to the same lead (it may have been an unknown caller).
       if (lead) (await db.prepare('UPDATE calls SET lead_id = COALESCE(lead_id, ?), branch_id = COALESCE(branch_id, ?) WHERE id = ?').run(lead.id, lead.branch_id, parent.id));
     }
-    if (provider === 'exotel' && typeof input.recordingUrl === 'string' && /^https:\/\//.test(input.recordingUrl)) {
+    if ((provider === 'exotel' || provider === 'twilio') && typeof input.recordingUrl === 'string' && /^https:\/\//.test(input.recordingUrl)) {
       (await db.prepare(`UPDATE calls SET provider_recording_url = ?, recording_status = 'pending', recording_next_at = ? WHERE id = ?`).run(input.recordingUrl, nowIso(), id));
     }
 
@@ -133,11 +137,17 @@ export async function recordAriaCall(input) {
       if (CLOSED.includes(nextStatus)) {
         (await db.prepare(`UPDATE follow_ups SET status = 'canceled', outcome = ?, completed_at = ? WHERE lead_id = ? AND status = 'pending'`)
           .run(`Lead closed by ARIA: ${label}`, now, lead.id));
-      } else if (disposition === 'callback_requested' && input.callbackDueAt) {
+      } else if (disposition === 'callback_requested' && (input.callbackDueAt || teamDue)) {
         const owner = lead.assigned_to ? (await db.prepare('SELECT * FROM users WHERE id = ? AND is_active = 1').get(lead.assigned_to)) : null;
+        const question = team && team.question && team.question !== 'Customer question' ? String(team.question).slice(0, 200) : '';
+        const purpose = team
+          ? `Team callback the customer requested with ARIA${team.preferredTime ? ` (preferred: ${String(team.preferredTime).slice(0, 80)})` : ' (any time)'}${question ? `. Customer asked: ${question}` : ''}`.slice(0, 500)
+          : `Callback the customer confirmed with ARIA${input.callbackReason ? `: ${String(input.callbackReason).slice(0, 120)}` : ''}`;
+        const scheduled = input.callbackDueAt || teamDue;
         (await db.prepare(`INSERT INTO follow_ups (id, lead_id, branch_id, team_id, employee_id, call_id, scheduled_at, purpose, created_by, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`).run(newId(), lead.id, lead.branch_id, owner?.team_id || lead.team_id, owner?.id || null, id,
-          input.callbackDueAt, `Callback the customer confirmed with ARIA${input.callbackReason ? `: ${String(input.callbackReason).slice(0, 120)}` : ''}`, now));
+          scheduled, purpose, now));
+        followUpNote = { leadId: lead.id, leadName: lead.name, branchId: lead.branch_id, ownerId: owner?.id || null, scheduled, purpose };
       } else if (disposition === 'interested' && !(await db.prepare("SELECT 1 FROM follow_ups WHERE lead_id = ? AND status = 'pending' LIMIT 1").get(lead.id))) {
         // Handover: Exotel's Connect API cannot transfer a live call, so an interested customer goes to a person
         // as a follow-up due within the hour, with ARIA's summary, for the lead's owner (or the branch queue).
@@ -159,14 +169,30 @@ export async function recordAriaCall(input) {
       }
       (await recomputeNextFollowUp(db, lead.id));
     }
-    return { callId: id, leadId: lead?.id || null, leadCreated: created, disposition, duplicate: false };
+    return { callId: id, leadId: lead?.id || null, leadCreated: created, disposition, duplicate: false, followUpNote };
   }));
+
+  // The person who will make the callback hears about it in the bell: the lead's owner, else the branch admins.
+  if (result.followUpNote) {
+    const n = result.followUpNote;
+    try {
+      const { notify } = await import('../services/notificationService.js');
+      const recipients = n.ownerId ? [n.ownerId]
+        : (await db.prepare("SELECT id FROM users WHERE branch_id = ? AND role = 'branch_admin' AND is_active = 1").all(n.branchId)).map(r => r.id);
+      for (const userId of recipients) {
+        (await notify(userId, { kind: 'callback_request', title: `Callback requested: ${String(n.leadName || 'customer').slice(0, 80)}`,
+          body: n.purpose.slice(0, 300), link: `/leads/${n.leadId}`, dedupeKey: `callback_request:${result.callId}:${userId}` }));
+      }
+    } catch (e) { logger.warn(`Callback notification failed for call ${result.callId}: ${e.message}`); }
+  }
 
   if (!result.duplicate) {
     logger.info(`ARIA call recorded in CRM: call ${result.callId}, lead ${result.leadId || 'none'}${result.leadCreated ? ' (new)' : ''}, ${result.disposition || 'no disposition'}`);
     import('../telephony/callService.js').then(m => m.publish(result.callId)).catch(() => {});
     // Phase 6: ARIA's answered calls get the same seven-point QA as people, from its own labelled transcript.
     try { (await queueAriaReview(result.callId)); } catch (e) { logger.warn(`ARIA QA could not be queued for ${result.callId}: ${e.message}`); }
+    // Customer memory: ARIA's own summary goes into the customer's brief straight away.
+    if (result.leadId) import('../services/customerBriefService.js').then(m => m.queueBriefUpdate(result.leadId)).catch(() => {});
   }
   return result;
 }

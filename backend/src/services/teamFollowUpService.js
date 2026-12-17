@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {listRecords,putRecord} from '../config/database.js';
 import {getSessionMetadata,updateSessionMetadata,flushSession} from './memoryService.js';
 import {normalizeNumber} from './twilioService.js';
-import {isAffirmative} from './confirmationService.js';
+import {isAffirmative,stripAriaName} from './confirmationService.js';
 import {isDoNotCall} from './contactService.js';
 import {callbackLocalDateTime,callbackRelativeDate,explicitCallbackTime,resolveCallbackTime} from './callbackTimeService.js';
 const KIND='team_followups';
@@ -47,9 +47,20 @@ export async function handleTeamFollowUpTurn(sessionId,message,proposal,ctx,hist
   }
   if(pending.stage==='time'&&/\b(?:anytime|any time|whenever|no preference)\b/i.test(message)){updateSessionMetadata(sessionId,{pendingTeamFollowUp:null,teamFollowUpId:pending.id});await flushSession(sessionId);return {...base,reply:'I have noted that any time is suitable. Our team will need to confirm the callback with you.',shouldEndCall:true,nextAction:'Team to contact customer; time flexible'};}
   if(['time','confirm'].includes(pending.stage)&&!proposal)proposal=localTimeProposal(message,ctx);
+  // Waiting for a yes to a time already read back: anything that is not a clear new time repeats that question.
+  // (Going back to "what time?" here is what made ARIA loop on a time the customer had already given.)
+  const confirmAgain={...base,reply:'Just to confirm, should I note '+(pending.timing?.spokenLabel||'that time')+' for a team member to call you? Please say yes, or tell me a different time.',nextAction:'Confirm preferred human follow-up time'};
+  // A real question in between ("how much is it?") still goes to the model; the time stays pending.
+  const asksQuestion=/\?|\b(?:what|how|why|who|which|where|does|do you|can you|could you|is it|are you)\b/i.test(stripAriaName(message));
+  if(pending.stage==='confirm'&&proposal?.action!=='propose')return asksQuestion?null:confirmAgain;
   if(!['time','confirm'].includes(pending.stage)||proposal?.action!=='propose')return null;
-  const explicit=explicitCallbackTime(message,history);if(!explicit.explicit||proposal.timeIsExplicit!==true||!proposal.localDateTime)return {...base,reply:'What exact date and time would you prefer for the team callback? Please include AM or PM and your timezone.',nextAction:'Clarify human follow-up time'};
+  const explicit=explicitCallbackTime(message,history);if(!explicit.explicit||proposal.timeIsExplicit!==true||!proposal.localDateTime)return pending.stage==='confirm'?confirmAgain:{...base,reply:'Sure. What exact date and time would you prefer for the team callback? Please include AM or PM, for example tomorrow at 11 AM.',nextAction:'Clarify human follow-up time'};
   let timing;try{const zone=proposal.timeZone||ctx.timezone;const local=explicit.delayMs?callbackLocalDateTime(new Date(Date.now()+explicit.delayMs).toISOString(),zone):callbackRelativeDate(proposal.localDateTime,zone,message);timing=resolveCallbackTime(local,zone);}catch(e){return {...base,reply:e.message+' What time would suit you instead?',nextAction:'Clarify team callback time'};}
   updateSessionMetadata(sessionId,{pendingTeamFollowUp:{...pending,stage:'confirm',timing}});await flushSession(sessionId);
   return {...base,reply:'Should I note '+timing.spokenLabel+' as your preferred time for a team member to call? Their availability still needs confirmation.',nextAction:'Confirm preferred human follow-up time'};
+}
+/** The team callback a session confirmed (time or "any time"), for the CRM write at the end of the call. */
+export async function teamFollowUpForSession(meta={}){
+  if(!meta.teamFollowUpId)return null;
+  try{const row=(await listTeamFollowUps()).find(r=>r.id===meta.teamFollowUpId);return row?{dueAt:row.dueAt||null,preferredTime:row.preferredTime||null,question:row.question||''}:null;}catch{return null;}
 }

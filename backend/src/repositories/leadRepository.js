@@ -209,6 +209,7 @@ export async function assignLeads(scope, leadIds, assigneeId) {
     const now = nowIso();
     const upd = db.prepare('UPDATE leads SET assigned_to = ?, team_id = ?, updated_at = ? WHERE id = ?');
     let changed = 0;
+    const handedOver = []; // leads that moved from one person to another: the new owner is told, with the brief
     for (const r of rows) {
       if (r.assigned_to === (assignee?.id || null)) continue;
       (await upd.run(assignee?.id || null, assignee ? assignee.team_id : r.team_id, now, r.id));
@@ -218,9 +219,10 @@ export async function assignLeads(scope, leadIds, assigneeId) {
         leadId: r.id, branchId, employeeId: scope.userId, type: 'assignment',
         notes: assignee ? `${r.assignee_name ? `Reassigned from ${r.assignee_name} to` : 'Assigned to'} ${assignee.name} (ext ${assignee.extension})` : `Unassigned from ${r.assignee_name}`,
       }));
+      if (r.assigned_to && assignee) handedOver.push({ id: r.id, name: r.name });
       changed++;
     }
-    return { assigned: changed, assignee: assignee ? { id: assignee.id, name: assignee.name, extension: assignee.extension } : null };
+    return { assigned: changed, handedOver, assignee: assignee ? { id: assignee.id, name: assignee.name, extension: assignee.extension } : null };
   }));
 }
 

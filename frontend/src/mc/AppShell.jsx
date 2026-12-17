@@ -7,11 +7,12 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { auth, errorMessage, telephony } from './api';
-import { AGENT_LABEL, PROVIDER_LABEL, ROLE_LABEL, initials, phone } from './format';
-import { ToastProvider, useToast } from './ui';
+import { AGENT_LABEL, PROVIDER_LABEL, ROLE_LABEL, date, initials, phone } from './format';
+import { Button, Field, FormModal, ToastProvider, useToast } from './ui';
 import { SoftphoneProvider } from './softphone/SoftphoneContext';
 import SoftphoneDock from './softphone/SoftphoneDock';
 import DispositionGate from './softphone/DispositionModal';
+import NotificationBell from './NotificationBell';
 
 /** Navigation per role. Only built features appear; reports included. */
 export function navFor(role) {
@@ -125,6 +126,45 @@ function useConsoleTheme() {
   return [dark, toggle];
 }
 
+/** "On leave": calls stop; the person's customers go to their team leader, who sees each customer's brief. */
+function LeaveControl() {
+  const { user, patchUser } = useAuth();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  const [until, setUntil] = useState(today);
+  const [busy, setBusy] = useState(false);
+
+  const end = async () => {
+    setBusy(true);
+    try {
+      const r = await auth.setLeave(null);
+      patchUser({ leaveUntil: null });
+      toast(r.customersCalled ? `Welcome back. ${r.customersCalled} of your customers called while you were away: see the bell.` : 'Welcome back. Set yourself Available to take calls.');
+    } catch (e) { toast(errorMessage(e), 'error'); }
+    finally { setBusy(false); }
+  };
+  const start = async () => {
+    const r = await auth.setLeave(until);
+    patchUser({ leaveUntil: r.leaveUntil, agentStatus: 'offline' });
+    setOpen(false);
+    toast(r.backup ? `You're on leave. ${r.backup} will take your customers' calls.` : "You're on leave. Your customers' calls go to the next free person in your branch.");
+  };
+
+  if (user.leaveUntil) return <Button size="sm" onClick={end} loading={busy}>End leave</Button>;
+  return (
+    <>
+      <Button size="sm" className="mc-leave-btn" onClick={() => setOpen(true)} title="Going on leave? Your customers go to your team leader, with their customer brief.">Leave</Button>
+      {open && (
+        <FormModal title="Go on leave" submitLabel="Start leave" onClose={() => setOpen(false)} onSubmit={start}
+          description="You won't be offered calls. Your customers stay yours: while you're away their calls go to your team leader, who sees each customer's brief. When you're back you'll see who called.">
+          <Field label="Last day of leave"><input className="mc-input" type="date" min={today} required value={until} onChange={e => setUntil(e.target.value)} /></Field>
+        </FormModal>
+      )}
+    </>
+  );
+}
+
 function TrunkBar({ onMenu }) {
   const { user, patchUser } = useAuth();
   const toast = useToast();
@@ -157,16 +197,19 @@ function TrunkBar({ onMenu }) {
       <button className="mc-theme-switch" aria-pressed={dark} onClick={toggleDark} title={dark ? 'Switch to the day console' : 'Switch to the night console'}>
         {dark ? <Sun size={16} /> : <Moon size={16} />}<span>{dark ? 'Day' : 'Night'}</span>
       </button>
+      <NotificationBell />
       <div className="mc-trunk-me">
         <span className="mc-ext"><small>Your extension</small>{user.extension}</span>
         <span className={`mc-signal mc-signal-${user.agentStatus}`}><i /></span>
-        {selfManaged ? (
+        {user.leaveUntil ? <span className="mc-leave-chip" title="No calls are offered to you. Your customers go to your team leader, with their customer brief.">On leave until {date(user.leaveUntil)}</span>
+          : selfManaged ? (
           <select className="mc-select" style={{ width: 132, height: 32 }} aria-label="Your availability" value={user.agentStatus} onChange={e => setStatus(e.target.value)}>
             <option value="available">Available</option>
             <option value="break">On break</option>
             <option value="offline">Offline</option>
           </select>
         ) : <span className="mc-muted" style={{ fontSize: 13 }}>{AGENT_LABEL[user.agentStatus]}</span>}
+        {['employee', 'team_leader'].includes(user.role) && <LeaveControl />}
       </div>
     </header>
   );

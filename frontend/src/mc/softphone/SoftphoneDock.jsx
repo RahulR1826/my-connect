@@ -6,6 +6,7 @@ import { org } from '../api';
 import { duration, phone } from '../format';
 import { Button } from '../ui';
 import { useSoftphone } from './SoftphoneContext';
+import { CallBrief } from '../CustomerBrief';
 
 function useTicker(fromIso) {
   const [now, setNow] = useState(Date.now());
@@ -75,6 +76,7 @@ function Incoming({ incoming }) {
   const sp = useSoftphone();
   const c = incoming.call;
   const route = incoming.transferredBy ? `Transferred by ${incoming.transferredBy}`
+    : c.menuKey ? `Caller pressed ${c.menuKey} for ${c.menuLabel}`
     : c.dialedExtension ? `Caller dialled your extension ${c.dialedExtension}` : 'Routed to you by round-robin';
   return (
     <div className="mc-dock-card is-ringing" role="alertdialog" aria-label="Incoming call">
@@ -82,6 +84,7 @@ function Incoming({ incoming }) {
       <div className="mc-dock-who">{who(c)}</div>
       <div className="mc-dock-num">{phone(c.customerPhone)}{c.leadCompany ? `, ${c.leadCompany}` : ''}</div>
       <p className="mc-dock-sub">{route}. Via central number {phone(c.centralNumber)}.</p>
+      <CallBrief leadId={c.leadId} />
       {incoming.viaPhone ? (
         <p className="mc-dock-sub"><Smartphone size={14} style={{ verticalAlign: -2 }} /> Your mobile is ringing. Answer the call on your phone.</p>
       ) : (
@@ -104,6 +107,7 @@ function Dialing({ call }) {
       <div className="mc-dock-num">{phone(call.customerPhone)}</div>
       {sp.viaPhone && <p className="mc-dock-sub"><Smartphone size={14} style={{ verticalAlign: -2 }} /> {call.status === 'initiated' ? 'Asking Exotel to place the call…' : 'Your mobile is ringing. Answer it and Exotel then calls the customer.'}</p>}
       <p className="mc-dock-sub">Caller ID shown to the customer: {phone(call.centralNumber)} (central outgoing).</p>
+      <CallBrief leadId={call.leadId} />
       <div className="mc-dock-actions"><Button variant="danger" block onClick={sp.hangup}><PhoneOff size={15} />Cancel call</Button></div>
     </div>
   );
@@ -123,6 +127,7 @@ function OnCall({ call }) {
       <div className="mc-dock-num">{phone(call.customerPhone)}</div>
       {sp.viaPhone && <p className="mc-dock-sub"><Smartphone size={14} style={{ verticalAlign: -2 }} /> Talk on your mobile. Mute and transfer are not available on live Exotel calls.</p>}
       {!sp.viaPhone && sp.micSilent && <p className="mc-dock-warn">No microphone found. The customer can't hear you, but the call continues.</p>}
+      <CallBrief leadId={call.leadId} showCalls />
       {transferOpen ? <TransferForm onDone={() => setTransferOpen(false)} /> : (
         <div className="mc-dock-actions">
           {!sp.viaPhone && <Button onClick={sp.toggleMute} aria-pressed={sp.muted}>{sp.muted ? <MicOff size={15} /> : <Mic size={15} />}{sp.muted ? 'Unmute' : 'Mute'}</Button>}

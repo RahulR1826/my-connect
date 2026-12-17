@@ -55,7 +55,7 @@ export async function handleCallbackTurn(sessionId,message,proposal=null,ctx=get
     if(!proposal||proposal.action!=='propose')return null;
     if(!normalizeNumber(ctx.customerPhone))return {...base,reply:'I can arrange an automatic callback once a valid customer phone number is added. Please add it and start a new call.',nextAction:'Add customer phone number'};
     const explicit=explicitCallbackTime(message,history);
-    if(proposal.timeIsExplicit!==true||!proposal.localDateTime||!explicit.explicit)return {...base,reply:'What exact date and time should I call back? Please include AM or PM and your timezone.',nextAction:'Clarify callback time'};
+    if(proposal.timeIsExplicit!==true||!proposal.localDateTime||!explicit.explicit)return {...base,reply:'Sure. What exact date and time should I call you back? Please include AM or PM, for example tomorrow at 11 AM.',nextAction:'Clarify callback time'};
     let timing;try{const zone=proposal.timeZone||ctx.timezone;const local=explicit.delayMs?callbackLocalDateTime(new Date(Date.now()+explicit.delayMs).toISOString(),zone):callbackRelativeDate(proposal.localDateTime,zone,message);timing=resolveCallbackTime(local,zone);}catch(e){return {...base,reply:e.message+' What time would work instead?',nextAction:'Clarify callback time'};}
     const draft={id:randomUUID(),...timing,reason:String(proposal.reason||'your earlier conversation').slice(0,180)};
     updateSessionMetadata(sessionId,{pendingCallback:draft});await flushSession(sessionId);

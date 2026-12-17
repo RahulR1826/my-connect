@@ -186,7 +186,8 @@ test('ARIA never connects: after the timeout the caller falls back to the missed
   await hook('dial-whom', { CallSid: 'ov-lost', CallFrom: lead.phone });
   assert.equal((await hook('passthru', { CallSid: 'ov-lost', DialCallStatus: 'no-answer' })).status, 302);
   assert.equal((await openFollowUps(lead.id)).length, 0);
-  await new Promise(r => setTimeout(r, 1300));
+  // The fallback timer is 1 s; under a busy parallel test run its save can land a little later, so wait up to 5 s.
+  for (let i = 0; i < 50 && (await openFollowUps(lead.id)).length === 0; i++) await new Promise(r => setTimeout(r, 100)); // the follow-up is saved last
   const c = (await q("SELECT * FROM calls WHERE provider_call_id = 'ov-lost'").get());
   assert.equal(c.status, 'missed');
   assert.equal(c.end_reason, 'overflow_failed');

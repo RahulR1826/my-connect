@@ -25,6 +25,7 @@ import crmRoutes from './routes/crmRoutes.js';
 import reportRoutes from './routes/reportRoutes.js';
 import callingRoutes from './routes/callingRoutes.js';
 import complianceRoutes from './routes/complianceRoutes.js';
+import notificationRoutes from './routes/notificationRoutes.js';
 import exotelWebhookRoutes from './routes/exotelWebhookRoutes.js';
 import { setRecordingHandler } from './telephony/exotel/service.js';
 import { recoverInterruptedCalls } from './telephony/callService.js';
@@ -59,7 +60,7 @@ app.use('/api/auth',authRoutes);
 app.use('/api/telephony/exotel', exotelWebhookRoutes);
 app.use('/api',(req,res,next)=>{
   // Twilio cannot sign in: its callback routes retain cryptographic signature validation.
-  if(req.path==='/health'||(req.method==='POST'&&['/twilio/voice','/twilio/gather','/twilio/status'].includes(req.path))||(req.method==='GET'&&req.path.startsWith('/twilio/audio/')))return next();
+  if(req.path==='/health'||(req.method==='POST'&&['/twilio/voice','/twilio/gather','/twilio/status','/twilio/recording'].includes(req.path))||(req.method==='GET'&&req.path.startsWith('/twilio/audio/')))return next();
   return requireAuth(req,res,next);
 });
 app.use('/api/health', healthRoutes);
@@ -70,6 +71,7 @@ app.use('/api', crmRoutes);
 app.use('/api', reportRoutes);
 app.use('/api', callingRoutes);
 app.use('/api', complianceRoutes);
+app.use('/api', notificationRoutes);
 
 // NexusCall AI engine (AI campaigns, browser voice agent, knowledge gaps): Super Admin only.
 // Twilio's own signed callbacks were let through above and are verified in twilioRoutes.

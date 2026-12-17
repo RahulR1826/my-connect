@@ -11,6 +11,10 @@ import { attachAriaStream } from './aria/exotelTransport.js';
 import { markMissedFollowUps } from './repositories/followUpRepository.js';
 import { startRetentionJob } from './compliance/retention.js';
 import { remindFollowUps, startPushBridge } from './services/pushService.js';
+import { sweepNotifications } from './services/notificationService.js';
+import { processTwilioRecordings } from './aria/twilioRecordings.js';
+import { retryPendingBriefs } from './services/customerBriefService.js';
+import { sweepLeave } from './services/leaveService.js';
 
 bootstrap().then(async(app) => {
   await recoverCallbacks();
@@ -24,6 +28,10 @@ bootstrap().then(async(app) => {
     startRetentionJob(); // removes old recordings daily, only if the Super Admin turned it on
     startPushBridge(); // mobile app notifications (only when FCM is configured)
     setInterval(() => { remindFollowUps().catch(e => logger.warn(`Follow-up reminders failed: ${e.message}`)); }, 60 * 1000).unref();
+    setInterval(() => { sweepNotifications().catch(e => logger.warn(`Notification sweep failed: ${e.message}`)); }, 60 * 1000).unref(); // inbox: follow-ups due, missed calls
+    setInterval(() => { processTwilioRecordings().catch(e => logger.warn(`ARIA Twilio recordings failed: ${e.message}`)); }, 20 * 1000).unref(); // fetch ARIA call recordings from Twilio
+    setInterval(() => { sweepLeave().catch(e => logger.warn(`Leave sweep failed: ${e.message}`)); }, 60 * 1000).unref(); // end leave whose last day has passed
+    setInterval(() => { retryPendingBriefs().catch(e => logger.warn(`Customer brief retry failed: ${e.message}`)); }, 2 * 60 * 1000).unref(); // briefs the model could not update earlier
     setInterval(async () => { try { (await markMissedFollowUps()); } catch (e) { logger.warn(`Follow-up sweep failed: ${e.message}`); } }, 10 * 60 * 1000).unref();
   });
   attachAriaStream(server); // ARIA voice over Exotel AgentStream (wss)

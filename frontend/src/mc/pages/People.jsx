@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Copy, KeyRound, Plus, Search, UserCog, Users } from 'lucide-react';
+import { Copy, KeyRound, Layers, Plus, Search, UserCog, Users } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { errorMessage, org } from '../api';
 import { ROLE_LABEL, relative } from '../format';
@@ -22,9 +22,10 @@ export default function People() {
         <div className="mc-tabs" role="tablist">
           <button role="tab" aria-selected={tab === 'people'} className={tab === 'people' ? 'is-active' : ''} onClick={() => setTab('people')}>People</button>
           <button role="tab" aria-selected={tab === 'teams'} className={tab === 'teams' ? 'is-active' : ''} onClick={() => setTab('teams')}>Teams</button>
+          <button role="tab" aria-selected={tab === 'departments'} className={tab === 'departments' ? 'is-active' : ''} onClick={() => setTab('departments')}>Departments</button>
         </div>
       )}
-      {tab === 'people' ? <PeopleTab /> : <TeamsTab />}
+      {tab === 'people' ? <PeopleTab /> : tab === 'teams' ? <TeamsTab /> : <DepartmentsTab />}
     </>
   );
 }
@@ -36,9 +37,12 @@ function PeopleTab() {
   const [search, setSearch] = useState('');
   const [role, setRole] = useState('');
   const [inactive, setInactive] = useState(false);
+  const [departmentId, setDepartmentId] = useState('');
   const q = useDebounced(search);
-  const { data, error, loading, reload } = useLoad(() => org.users({ q: q || undefined, role: role || undefined, includeInactive: inactive || undefined }), [q, role, inactive]);
+  const { data, error, loading, reload } = useLoad(() => org.users({ q: q || undefined, role: role || undefined, departmentId: departmentId || undefined, includeInactive: inactive || undefined }), [q, role, departmentId, inactive]);
   const teams = useLoad(() => org.teams(), []);
+  const depts = useLoad(() => org.departments(), []);
+  const departments = depts.data?.departments || [];
   const branches = useLoad(() => (user.role === 'super_admin' ? org.branches() : Promise.resolve({ branches: [] })), []);
   const [modal, setModal] = useState(() => (new URLSearchParams(window.location.search).get('new') && ['super_admin', 'branch_admin'].includes(user.role) ? { type: 'create' } : null));
   const [secret, setSecret] = useState(null);
@@ -54,6 +58,13 @@ function PeopleTab() {
               {(user.role === 'super_admin' ? ['branch_admin', 'team_leader', 'employee'] : ['team_leader', 'employee']).map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </select>
           )}
+          {departments.length > 0 && (
+            <select className="mc-select" aria-label="Department" value={departmentId} onChange={e => setDepartmentId(e.target.value)}>
+              <option value="">All departments</option>
+              {departments.map(d => <option key={d.id} value={d.id}>{d.name}{d.branchName && user.role === 'super_admin' ? ` (${d.branchName})` : ''}</option>)}
+              <option value="none">No department</option>
+            </select>
+          )}
           {isAdmin && <label className="mc-check"><input type="checkbox" checked={inactive} onChange={e => setInactive(e.target.checked)} />Show deactivated</label>}
           <div className="mc-spacer" />
           {isAdmin && <Button variant="primary" onClick={() => setModal({ type: 'create' })}><Plus size={16} />Add person</Button>}
@@ -62,7 +73,7 @@ function PeopleTab() {
         {!data && loading ? <Loading /> : data && data.users.length === 0 ? <Empty title="Nobody matches">Try a different search.</Empty> : data && (
           <div className="mc-table-wrap">
             <table className="mc-table">
-              <thead><tr><th>Name</th><th>Extension</th><th>Role</th>{user.role === 'super_admin' && <th>Branch</th>}<th>Team</th><th>Status</th><th className="num">Open leads</th><th>Last sign-in</th>{isAdmin && <th />}</tr></thead>
+              <thead><tr><th>Name</th><th>Extension</th><th>Role</th>{user.role === 'super_admin' && <th>Branch</th>}<th>Team</th><th>Department</th><th>Status</th><th className="num">Open leads</th><th>Last sign-in</th>{isAdmin && <th />}</tr></thead>
               <tbody>
                 {data.users.map(u => (
                   <tr key={u.id} style={{ opacity: u.isActive ? 1 : 0.55 }}>
@@ -71,6 +82,7 @@ function PeopleTab() {
                     <td><RoleTag role={u.role} /></td>
                     {user.role === 'super_admin' && <td className="mc-muted">{u.branchName || 'All branches'}</td>}
                     <td className="mc-muted">{u.teamName || '—'}</td>
+                    <td className="mc-muted">{u.departmentName || '—'}</td>
                     <td>{u.isActive ? <Signal status={u.agentStatus} /> : <span className="mc-muted">Deactivated</span>}</td>
                     <td className="num">{['employee', 'team_leader'].includes(u.role) ? u.openLeads : '—'}</td>
                     <td className="mc-muted mc-nowrap">{u.lastLoginAt ? relative(u.lastLoginAt) : 'Never'}</td>
@@ -84,11 +96,12 @@ function PeopleTab() {
       </section>
 
       {modal?.type === 'create' && (
-        <CreatePersonModal teams={teams.data?.teams || []} branches={branches.data?.branches || []} onClose={() => setModal(null)}
+        <CreatePersonModal teams={teams.data?.teams || []} branches={branches.data?.branches || []} departments={departments} onClose={() => setModal(null)}
           onDone={r => { setModal(null); reload(); teams.reload(); setSecret({ title: `${r.user.name} can now sign in`, user: r.user, password: r.temporaryPassword }); }} />
       )}
       {modal?.type === 'edit' && (
-        <EditPersonModal person={modal.person} teams={(teams.data?.teams || []).filter(t => t.branchId === modal.person.branchId)} onClose={() => setModal(null)}
+        <EditPersonModal person={modal.person} teams={(teams.data?.teams || []).filter(t => t.branchId === modal.person.branchId)}
+          departments={departments.filter(d => !d.branchId || d.branchId === modal.person.branchId)} onClose={() => setModal(null)}
           onDone={msg => { setModal(null); toast(msg); reload(); teams.reload(); }}
           onReset={r => { setModal(null); setSecret({ title: `New password for ${modal.person.name}`, user: modal.person, password: r.temporaryPassword }); }} />
       )}
@@ -97,10 +110,10 @@ function PeopleTab() {
   );
 }
 
-function CreatePersonModal({ teams, branches, onClose, onDone }) {
+function CreatePersonModal({ teams, branches, departments, onClose, onDone }) {
   const { user } = useAuth();
-  const [f, setF] = useState({ name: '', email: '', phone: '', role: 'employee', branchId: '', teamId: '' });
-  const set = k => e => setF({ ...f, [k]: e.target.value, ...(k === 'branchId' ? { teamId: '' } : {}) });
+  const [f, setF] = useState({ name: '', email: '', phone: '', role: 'employee', branchId: '', teamId: '', departmentId: '' });
+  const set = k => e => setF({ ...f, [k]: e.target.value, ...(k === 'branchId' ? { teamId: '', departmentId: '' } : {}) });
   const branch = user.role === 'super_admin' ? f.branchId : user.branchId;
   const roles = user.role === 'super_admin' ? ['employee', 'team_leader', 'branch_admin'] : ['employee', 'team_leader'];
   return (
@@ -110,6 +123,7 @@ function CreatePersonModal({ teams, branches, onClose, onDone }) {
         if (f.phone) body.phone = f.phone;
         if (user.role === 'super_admin') body.branchId = f.branchId;
         if (f.teamId && f.role !== 'branch_admin') body.teamId = f.teamId;
+        if (f.departmentId) body.departmentId = f.departmentId;
         onDone(await org.createUser(body));
       }}>
       <div className="mc-grid-2">
@@ -123,16 +137,17 @@ function CreatePersonModal({ teams, branches, onClose, onDone }) {
         {f.role !== 'branch_admin' && (
           <Field label="Team"><select className="mc-select" value={f.teamId} onChange={set('teamId')}><option value="">No team</option>{teams.filter(t => t.branchId === branch).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>
         )}
+        <Field label="Department"><select className="mc-select" value={f.departmentId} onChange={set('departmentId')}><option value="">No department</option>{departments.filter(d => !d.branchId || d.branchId === branch).map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></Field>
       </div>
       <div className="mc-alert mc-alert-info">The extension is assigned automatically and can never be reused, so call history always points to the right person.</div>
     </FormModal>
   );
 }
 
-function EditPersonModal({ person, teams, onClose, onDone, onReset }) {
+function EditPersonModal({ person, teams, departments, onClose, onDone, onReset }) {
   const { user } = useAuth();
   const toast = useToast();
-  const [f, setF] = useState({ name: person.name, phone: person.phone || '', role: person.role, teamId: person.teamId || '' });
+  const [f, setF] = useState({ name: person.name, phone: person.phone || '', role: person.role, teamId: person.teamId || '', departmentId: person.departmentId || '' });
   const [busy, setBusy] = useState('');
   const set = k => e => setF({ ...f, [k]: e.target.value });
   const roles = user.role === 'super_admin' ? ['employee', 'team_leader', 'branch_admin'] : ['employee', 'team_leader'];
@@ -148,7 +163,9 @@ function EditPersonModal({ person, teams, onClose, onDone, onReset }) {
   return (
     <FormModal title={`Manage ${person.name}`} description={`Extension ${person.extension}, ${person.email}`} submitLabel="Save changes" onClose={onClose}
       onSubmit={async () => {
-        await org.updateUser(person.id, { name: f.name, phone: f.phone || null, role: f.role, teamId: f.role === 'branch_admin' ? null : f.teamId || null });
+        const body = { name: f.name, phone: f.phone || null, role: f.role, teamId: f.role === 'branch_admin' ? null : f.teamId || null };
+        if ((f.departmentId || null) !== (person.departmentId || null)) body.departmentId = f.departmentId || null;
+        await org.updateUser(person.id, body);
         onDone('Changes saved');
       }}>
       <div className="mc-grid-2">
@@ -156,6 +173,13 @@ function EditPersonModal({ person, teams, onClose, onDone, onReset }) {
         <Field label="Mobile"><input className="mc-input" value={f.phone} onChange={set('phone')} /></Field>
         <Field label="Role"><select className="mc-select" value={f.role} onChange={set('role')}>{roles.map(r => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></Field>
         {f.role !== 'branch_admin' && <Field label="Team"><select className="mc-select" value={f.teamId} onChange={set('teamId')}><option value="">No team</option>{teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></Field>}
+        <Field label="Department">
+          <select className="mc-select" value={f.departmentId} onChange={set('departmentId')}>
+            <option value="">No department</option>
+            {departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+            {person.departmentId && !departments.some(d => d.id === person.departmentId) && <option value={person.departmentId}>{person.departmentName} (closed)</option>}
+          </select>
+        </Field>
       </div>
       <div className="mc-panel" style={{ padding: 14, background: '#f8f9fc' }}>
         <div className="mc-row">
@@ -242,6 +266,100 @@ function TeamModal({ team, leaders, branches, onClose, onDone }) {
           {leaders.filter(l => l.branchId === branch).map(l => <option key={l.id} value={l.id}>{l.name} (ext {l.extension}){l.teamName && l.teamId !== team?.id ? `, leads ${l.teamName}` : ''}</option>)}
         </select>
       </Field>
+    </FormModal>
+  );
+}
+
+function DepartmentsTab() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [closed, setClosed] = useState(false);
+  const { data, error, loading, reload } = useLoad(() => org.departments({ includeInactive: closed || undefined }), [closed]);
+  const branches = useLoad(() => (user.role === 'super_admin' ? org.branches() : Promise.resolve({ branches: [] })), []);
+  const [modal, setModal] = useState(null);
+  const canEdit = d => user.role === 'super_admin' || Boolean(d.branchId);
+  const description = user.role === 'super_admin'
+    ? 'Organisation-wide departments apply to every branch. A branch can add its own as well.'
+    : 'Organisation-wide departments are set by the Super Admin. You can add departments for your branch.';
+  return (
+    <>
+      <Panel title="Departments" description={description} flush
+        actions={<div className="mc-row">
+          <label className="mc-check"><input type="checkbox" checked={closed} onChange={e => setClosed(e.target.checked)} />Show closed</label>
+          <Button variant="primary" size="sm" onClick={() => setModal({})}><Plus size={15} />New department</Button>
+        </div>}>
+        <ErrorNote error={error} onRetry={reload} />
+        {!data && loading ? <Loading /> : data && data.departments.length === 0 ? (
+          <Empty title="No departments yet" action={<Button onClick={() => setModal({})}><Layers size={15} />Create the first department</Button>}>
+            Group people by what they do, such as Sales, Customer support or Collections, then filter People and Reports by department.
+          </Empty>
+        ) : data && (
+          <table className="mc-table">
+            <thead><tr><th>Department</th><th>Applies to</th><th className="num">People</th><th>Status</th><th /></tr></thead>
+            <tbody>
+              {data.departments.map(d => (
+                <tr key={d.id} style={{ opacity: d.status === 'active' ? 1 : 0.55 }}>
+                  <td><div className="mc-cell-main">{d.name}</div>{d.description && <div className="mc-cell-sub">{d.description}</div>}</td>
+                  <td className="mc-muted">{d.branchId ? d.branchName : 'All branches'}</td>
+                  <td className="num">{d.memberCount}</td>
+                  <td>{d.status === 'active' ? 'Active' : <span className="mc-muted">Closed</span>}</td>
+                  <td className="num">{canEdit(d) ? <Button size="sm" variant="ghost" onClick={() => setModal({ department: d })}>Edit</Button> : <span className="mc-muted" style={{ fontSize: 12.5 }}>Set by Super Admin</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Panel>
+      {modal && (
+        <DepartmentModal department={modal.department} branches={(branches.data?.branches || []).filter(b => b.status === 'active')} onClose={() => setModal(null)}
+          onDone={msg => { setModal(null); toast(msg); reload(); }} />
+      )}
+    </>
+  );
+}
+
+function DepartmentModal({ department, branches, onClose, onDone }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [f, setF] = useState({ name: department?.name || '', description: department?.description || '', branchId: '' });
+  const [busy, setBusy] = useState(false);
+  const setStatus = async status => {
+    setBusy(true);
+    try {
+      await org.updateDepartment(department.id, { status });
+      onDone(status === 'inactive' ? `${department.name} was closed` : `${department.name} was reopened`);
+    } catch (e) { toast(errorMessage(e), 'error'); setBusy(false); }
+  };
+  return (
+    <FormModal title={department ? `Edit ${department.name}` : 'New department'} submitLabel={department ? 'Save changes' : 'Create department'} onClose={onClose}
+      onSubmit={async () => {
+        if (department) await org.updateDepartment(department.id, { name: f.name, description: f.description || null });
+        else await org.createDepartment({ name: f.name, ...(f.description ? { description: f.description } : {}), ...(user.role === 'super_admin' && f.branchId ? { branchId: f.branchId } : {}) });
+        onDone(department ? 'Department updated' : `Department ${f.name} created`);
+      }}>
+      {user.role === 'super_admin' && !department && (
+        <Field label="Applies to" hint="All branches, or only one branch.">
+          <select className="mc-select" value={f.branchId} onChange={e => setF({ ...f, branchId: e.target.value })}>
+            <option value="">All branches (organisation-wide)</option>
+            {branches.map(b => <option key={b.id} value={b.id}>{b.name} only</option>)}
+          </select>
+        </Field>
+      )}
+      <Field label="Department name"><input className="mc-input" required maxLength={60} value={f.name} onChange={e => setF({ ...f, name: e.target.value })} /></Field>
+      <Field label="Description (optional)"><input className="mc-input" maxLength={200} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></Field>
+      {department && (
+        <div className="mc-panel" style={{ padding: 14 }}>
+          <div className="mc-row">
+            <div style={{ flex: 1, minWidth: 200 }}>
+              <strong style={{ fontWeight: 500 }}>{department.status === 'active' ? 'Close this department' : 'Reopen this department'}</strong>
+              <div className="mc-cell-sub">{department.status === 'active' ? 'Move its people to another department first. Closed departments keep their history.' : 'People can be added to it again.'}</div>
+            </div>
+            <Button size="sm" variant={department.status === 'active' ? 'danger' : undefined} loading={busy} onClick={() => setStatus(department.status === 'active' ? 'inactive' : 'active')}>
+              {department.status === 'active' ? 'Close' : 'Reopen'}
+            </Button>
+          </div>
+        </div>
+      )}
     </FormModal>
   );
 }

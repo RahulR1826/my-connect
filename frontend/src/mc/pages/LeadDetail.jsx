@@ -14,6 +14,7 @@ import {
 import { AssignModal } from './Leads';
 import { LeadSuggestion } from '../LeadSuggestion';
 import { LeadCompliance } from '../LeadCompliance';
+import { LeadBriefPanel } from '../CustomerBrief';
 import CallButton from '../softphone/CallButton';
 import { useSoftphone } from '../softphone/SoftphoneContext';
 
@@ -79,6 +80,7 @@ export default function LeadDetail() {
 
       <div className="mc-360">
         <div className="mc-stack" style={{ gap: 20 }}>
+          <LeadBriefPanel leadId={lead.id} key={lead.id} />
           <NoteComposer leadId={lead.id} onSaved={() => { toast('Note added'); reload(); }} />
           <Panel title="Interaction history" description="Every call, note, follow-up and change, newest first." flush>
             {timeline.length === 0 ? <Empty title="No activity yet" /> : (

@@ -49,6 +49,14 @@ export async function createOutboundCall(to, sessionId) {
     Timeout: '30',
   });
   for (const ev of ['initiated', 'ringing', 'answered', 'completed']) params.append('StatusCallbackEvent', ev);
+  // ARIA's calls are recorded (ARIA says so in its first sentence); the recording joins the same review flow.
+  if (String(process.env.ARIA_RECORD_CALLS || '').toLowerCase() !== 'false') {
+    params.append('Record', 'true');
+    params.append('RecordingChannels', 'mono');
+    params.append('RecordingStatusCallback', `${base}/api/twilio/recording?sid=${sessionId}`);
+    params.append('RecordingStatusCallbackMethod', 'POST');
+    params.append('RecordingStatusCallbackEvent', 'completed');
+  }
 
   try {
     const { data } = await axios.post(`${API}/Accounts/${config.twilio.accountSid}/Calls.json`, params, {

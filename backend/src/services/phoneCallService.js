@@ -2,11 +2,13 @@ import {getCallback,saveCallback,completeCallback} from './callbackService.js';
 import { getCampaignContext } from './campaignProfileService.js';
 import { randomUUID } from 'crypto';
 import { getTwilioStatus, normalizeNumber, createOutboundCall, hangupCall, fetchRemoteCall } from './twilioService.js';
+import { briefForAria } from './customerBriefService.js';
 import { initSession, getSession, getHistory, getSessionContext, getSessionMetadata, updateSessionMetadata, getAllSessions } from './memoryService.js';
 import { saveCallLog, updateCallLog } from '../config/database.js';
 import { generateCallSummary } from './conversationService.js';
 import { updateContact, isDoNotCall } from './contactService.js';
 import { recordAriaCallSafely } from '../aria/crmBridge.js';
+import { teamFollowUpForSession } from './teamFollowUpService.js';
 import { scheduleRetry } from '../aria/campaignCrm.js';
 import { releaseAria } from '../aria/overflow.js';
 import { ariaTransport, exotelAriaStatus, placeExotelAriaCall } from '../aria/exotelTransport.js';
@@ -49,13 +51,15 @@ async function placePhoneCallInternal({ phone, customerInfo = {}, campaignId = n
   if (await isDoNotCall(to)) { (await assertCallable(to, { path: campaignId ? 'aria_campaign' : callbackId ? 'aria_callback' : 'aria_phone' })); throw Object.assign(new Error('This number requested Do Not Call and is blocked.'), { status: 409 }); }
   if (transport === 'exotel') assertLiveCallAllowed(to); // public demo: only approved test numbers
   const sessionId = randomUUID();
-  const context = { customerName: customerInfo.name || 'there', customerPhone: to, customerCompany: customerInfo.company || '', customerRole: customerInfo.role || '', leadId: customerInfo.leadId || null, campaignId, agentName: 'Aria', campaignName: customerInfo.campaignName || 'NexusCall Demo', campaignObjective: customerInfo.campaignObjective || 'introduce NexusCall and book a 15-minute demo' };
+  const context = { customerName: customerInfo.name || 'there', customerPhone: to, customerCompany: customerInfo.company || '', customerRole: customerInfo.role || '', leadId: customerInfo.leadId || null, campaignId, agentName: 'Aria', campaignName: customerInfo.campaignName || 'MY CONNECT', campaignObjective: customerInfo.campaignObjective || 'introduce MY CONNECT, understand how the customer handles calls across branches, and offer a demo from the team', recorded: transport === 'twilio' && String(process.env.ARIA_RECORD_CALLS || '').toLowerCase() !== 'false' };
   if(customerInfo.businessName)context.businessName=String(customerInfo.businessName).slice(0,120);
   if(customerInfo.productInfo)context.productInfo=String(customerInfo.productInfo).slice(0,3000);
   Object.assign(context,await getCampaignContext(campaignId));
   context.timezone=callbackTimeZone||context.timezone||customerInfo.timezone||'Asia/Kolkata';
   context.callbackReason=String(callbackReason).slice(0,180);
   context.callbackId=callbackId;
+  // Customer memory: what this customer already told our team, so ARIA doesn't make them repeat it.
+  context.customerBrief=await briefForAria({ leadId: context.leadId, phone: to });
   initSession(sessionId,context);
   const callLogId = await saveCallLog({ sessionId, campaignId, customerName: context.customerName, customerPhone: to, customerCompany: context.customerCompany, customerRole: context.customerRole, status: 'active', startTime: new Date().toISOString() });
   updateSessionMetadata(sessionId, { callLogId, contactId,callbackId, channel: 'phone', transport, phoneStatus: 'initiating', emptyTurns: 0 });
@@ -98,7 +102,7 @@ export async function finalizePhoneCall(sessionId, { status = 'completed', durat
     (await recordAriaCallSafely({ sessionId, channel: 'phone', provider: meta.transport === 'exotel' ? 'exotel' : 'twilio', direction: meta.inbound ? 'inbound' : 'outbound', recordingUrl: meta.recordingUrl, status, durationSec: dur, startedAt: meta.startTime, answeredAt: meta.answeredAt, endedAt: new Date().toISOString(),
       customerPhone: ctx.customerPhone, customerName: ctx.customerName, customerCompany: ctx.customerCompany, leadId: ctx.leadId,
       campaignId: ctx.campaignId, campaignName: ctx.campaignName, intent: meta.intent, sentiment: meta.sentiment, summary, transcript: history,
-      callbackDueAt: meta.callbackDueAt, callbackReason: ctx.callbackReason, parentCallId: meta.parentCallId || null }));
+      callbackDueAt: meta.callbackDueAt, callbackReason: ctx.callbackReason, parentCallId: meta.parentCallId || null, teamFollowUp: await teamFollowUpForSession(meta) }));
     if (meta.parentCallId) releaseAria(meta.parentCallId);
     updateSessionMetadata(sessionId, { finalized: true, finalizing: false, summary });
   })());

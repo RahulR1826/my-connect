@@ -35,12 +35,14 @@ export function mapCall(r, { admin = false } = {}) {
     leadId: r.lead_id, leadName: r.lead_name || null, leadCompany: r.lead_company || null, leadStatus: r.lead_status || null, leadPriority: r.lead_priority || null,
     branchId: r.branch_id, branchName: r.branch_name || null, branchCode: r.branch_code || null, teamId: r.team_id,
     employeeId: r.employee_id, employeeName: r.employee_name || null, extension: r.extension, dialedExtension: r.dialed_extension,
+    menuKey: r.menu_key || null, menuLabel: r.menu_label || null,
     durationSec: r.duration_sec, ringSec: r.ring_sec, transferredFromCallId: r.transferred_from_call_id,
     aiSummary: r.ai_summary || null, aiSentiment: r.ai_sentiment || null,
     qa: r.qa_status ? { status: r.qa_status, score: r.qa_score ?? null, reviewStatus: r.qa_review_status || 'unreviewed' } : null,
     startedAt: r.started_at, answeredAt: r.answered_at, endedAt: r.ended_at,
     endReason: r.end_reason || null, providerError: r.provider_error || null,
   };
+  if (admin) out.recordingStatus = r.recording_status || 'none';
   if (admin) out.recording = r.recording_id && r.recording_source !== 'transcript' && !r.recording_purged_at ? { id: r.recording_id, durationSec: r.recording_duration, sizeBytes: r.recording_size, qaStatus: r.qa_status, qaScore: r.qa_score } : null;
   return out;
 }
@@ -145,6 +147,13 @@ export async function systemFollowUp(db, { lead, employee, callId, purpose, sche
  * Returns { call, lead, followUpId, remaining } where remaining = dispositions still pending.
  */
 export async function submitDisposition(user, id, input) {
+  const result = await saveDisposition(user, id, input);
+  // Customer memory: the outcome and the employee's notes go into the customer's brief.
+  if (result.leadId) import('../services/customerBriefService.js').then(m => m.queueBriefUpdate(result.leadId)).catch(() => {});
+  return result;
+}
+
+async function saveDisposition(user, id, input) {
   const db = getDb();
   return (await tx(async () => {
     const call = (await db.prepare('SELECT * FROM calls WHERE id = ?').get(id));

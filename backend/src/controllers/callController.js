@@ -11,8 +11,10 @@ import { saveCallLog, updateCallLog, getCallLogs } from '../config/database.js';
 import { logger } from '../utils/logger.js';
 import { addDoNotCall } from '../services/contactService.js';
 import { recordAriaCallSafely } from '../aria/crmBridge.js';
+import { teamFollowUpForSession } from '../services/teamFollowUpService.js';
 import { getCampaignContext } from '../services/campaignProfileService.js';
 import { config } from '../config/env.js';
+import { briefForAria } from '../services/customerBriefService.js';
 
 // ─── POST /api/call/start ─────────────────────────────────────────────────────
 export const startCall = async (req, res, next) => {
@@ -28,10 +30,12 @@ export const startCall = async (req, res, next) => {
       leadId: customerInfo.leadId || null,
       campaignId,
       agentName: 'Aria',
-      campaignName: customerInfo.campaignName || 'NexusCall Demo',
+      campaignName: customerInfo.campaignName || 'MY CONNECT',
       campaignObjective: customerInfo.campaignObjective || 'Understand customer needs and explain our calling platform',
       ...await getCampaignContext(campaignId),
     };
+    // Customer memory: what this customer already told our team, so ARIA doesn't make them repeat it.
+    context.customerBrief = await briefForAria({ leadId: context.leadId, phone: context.customerPhone || null });
 
     initSession(sessionId, context);
 
@@ -193,7 +197,7 @@ export const getSummary = async (req, res, next) => {
     (await recordAriaCallSafely({ sessionId, channel: 'web', status: 'completed', durationSec: duration, startedAt: metadata.startTime,
       customerPhone: context.customerPhone, customerName: context.customerName, customerCompany: context.customerCompany, leadId: context.leadId,
       campaignId: context.campaignId, campaignName: context.campaignName, intent: metadata.intent, sentiment: metadata.sentiment, summary, transcript: history,
-      callbackDueAt: metadata.callbackDueAt, callbackReason: context.callbackReason }));
+      callbackDueAt: metadata.callbackDueAt, callbackReason: context.callbackReason, teamFollowUp: await teamFollowUpForSession(metadata) }));
     logger.info(`Call completed: ${sessionId} | Duration: ${duration}s | Intent: ${metadata.intent}`);
 
     res.json({

@@ -10,6 +10,7 @@ import { getOverflowSettings, takeTwilioHandoff } from '../aria/overflow.js';
 import { getKillSwitch } from '../aria/campaignCrm.js';
 import { normalizeNumber } from '../services/twilioService.js';
 import { getDb } from '../db/index.js';
+import { briefForAria } from '../services/customerBriefService.js';
 import { placePhoneCall, finalizePhoneCall, endPhoneCall, TERMINAL } from '../services/phoneCallService.js';
 import { updateContact, addDoNotCall } from '../services/contactService.js';
 import { logger } from '../utils/logger.js';
@@ -58,7 +59,8 @@ async function inboundSession(body) {
   const db = getDb();
   const lead = (parent?.lead_id && (await db.prepare('SELECT id, name, company FROM leads WHERE id = ?').get(parent.lead_id)))
     || (phone !== 'unknown' ? (await db.prepare('SELECT id, name, company FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(phone)) : null);
-  initSession(id, { customerName: lead?.name || 'there', customerPhone: phone, customerCompany: lead?.company || '', agentName: 'Aria', inbound: true, leadId: lead?.id || null,
+  const customerBrief = lead ? (await briefForAria({ leadId: lead.id })) : null; // customer memory: what they already told us
+  initSession(id, { customerName: lead?.name || 'there', customerPhone: phone, customerCompany: lead?.company || '', agentName: 'Aria', inbound: true, leadId: lead?.id || null, customerBrief,
     campaignName: 'Inbound', campaignObjective: 'help the caller, answer from approved facts, and take a callback request for the team', timezone: settings.timezone || 'Asia/Kolkata' });
   const callLogId = await saveCallLog({ sessionId: id, campaignId: null, customerName: lead?.name || 'Caller', customerPhone: phone, status: 'active', startTime: new Date().toISOString() }).catch(() => null);
   updateSessionMetadata(id, { callLogId, channel: 'phone', transport: 'twilio', inbound: true, emptyTurns: 0, parentCallId: parent?.id || null,
@@ -114,6 +116,19 @@ router.post('/gather', verifyTwilio, async (req,res) => {
     updateSessionMetadata(id, { agentThinking: false });
     xml(res, await twimlSayAndListen('Sorry, could you repeat that?',id));
   } finally { gathering.delete(id); updateSessionMetadata(id,{agentThinking:false}); }
+});
+// Twilio finished an ARIA call recording. Kept on the session (the CRM row may not exist yet) and on the call row.
+router.post('/recording', verifyTwilio, async (req,res,next) => {
+  try {
+    const id = String(req.query.sid || '');
+    if (String(req.body.RecordingStatus || '').toLowerCase() !== 'completed') return res.sendStatus(204);
+    const { twilioRecordingUrl, markTwilioRecording } = await import('../aria/twilioRecordings.js');
+    const url = twilioRecordingUrl(req.body.RecordingUrl);
+    if (!url) return res.sendStatus(204);
+    if (getSession(id)) updateSessionMetadata(id, { recordingUrl: url });
+    await markTwilioRecording(id, url);
+    res.sendStatus(204);
+  } catch (err) { next(err); }
 });
 router.post('/status', verifyTwilio, async (req,res,next) => {
   try {

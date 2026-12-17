@@ -11,6 +11,8 @@ import { presence } from '../telephony/hub.js';
 import { assertNotDemoAccount } from '../services/demoGuard.js';
 import { DEMO_PASSWORD, demoAccounts, demoModeEnabled } from '../db/seed.js';
 import { handle, httpError } from '../utils/httpError.js';
+import { endLeave, onLeave, startLeave } from '../services/leaveService.js';
+import { publicCallMenu } from '../services/callMenuService.js';
 import { hit, hits, resetHits } from '../cache/redis.js';
 
 export { requireAuth, requireRole } from '../auth/index.js';
@@ -79,12 +81,30 @@ router.delete('/me/devices/:token', requireAuth, handle(async (req, res) => res.
 router.put('/me/agent-status', requireAuth, handle(async (req, res) => {
   const status = req.body?.status;
   if (!['available', 'break', 'offline'].includes(status)) throw httpError(400, 'Status must be available, break or offline');
-  const current = (await getDb().prepare('SELECT agent_status FROM users WHERE id = ?').get(req.user.id)).agent_status;
+  const me = (await getDb().prepare('SELECT agent_status, leave_until FROM users WHERE id = ?').get(req.user.id));
+  const current = me.agent_status;
+  if (status === 'available' && onLeave(me)) throw httpError(409, 'You are on leave. End your leave first to take calls again.');
   if (['ringing', 'on_call'].includes(current)) throw httpError(409, 'Finish the current call before changing your status');
   if (current === 'wrap_up') throw httpError(409, 'Submit the call disposition before changing your status');
   (await getDb().prepare('UPDATE users SET agent_status = ? WHERE id = ?').run(status, req.user.id));
   presence((await getDb().prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)));
   res.json({ agentStatus: status });
+}));
+
+// On leave: no calls are offered; the person's customers go to their team leader with the customer brief.
+// Body { until: 'YYYY-MM-DD' } starts or changes leave; { until: null } ends it now.
+router.put('/me/leave', requireAuth, handle(async (req, res) => {
+  const until = req.body?.until;
+  if (until === null) {
+    const r = (await endLeave(req.user.id));
+    (await audit(req, 'user.leave_ended', { entity: 'user', entityId: req.user.id, branchId: req.user.branchId, detail: { customersCalled: r.called } }));
+    presence((await getDb().prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)));
+    return res.json({ leaveUntil: null, customersCalled: r.called });
+  }
+  const r = (await startLeave(req.user.id, until));
+  (await audit(req, 'user.leave_started', { entity: 'user', entityId: req.user.id, branchId: req.user.branchId, detail: { until: r.leaveUntil } }));
+  presence((await getDb().prepare('SELECT * FROM users WHERE id = ?').get(req.user.id)));
+  res.json({ leaveUntil: r.leaveUntil, agentStatus: 'offline', backup: r.backup });
 }));
 
 router.post('/password', requireAuth, handle(async (req, res) => {
@@ -109,7 +129,8 @@ router.get('/switchboard', handle(async (req, res) => {
   const numbers = (await db.prepare("SELECT incoming_number, outgoing_number FROM telephony_config WHERE id = 'central'").get());
   const ext = (await db.prepare('SELECT MIN(CAST(extension AS SIGNED)) AS lo, MAX(CAST(extension AS SIGNED)) AS hi, COUNT(*) AS n FROM users WHERE is_active = 1').get());
   const branches = (await db.prepare("SELECT COUNT(*) AS n FROM branches WHERE status = 'active'").get()).n;
-  res.json({ incomingNumber: numbers?.incoming_number || null, outgoingNumber: numbers?.outgoing_number || null, extensions: { from: ext.lo, to: ext.hi, count: ext.n }, branches });
+  res.json({ incomingNumber: numbers?.incoming_number || null, outgoingNumber: numbers?.outgoing_number || null, extensions: { from: ext.lo, to: ext.hi, count: ext.n }, branches,
+    callMenu: (await publicCallMenu()) });
 }));
 
 // One-click demo logins for the jury. Disabled with DEMO_MODE=false.

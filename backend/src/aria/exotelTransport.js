@@ -18,6 +18,7 @@ import { normalizeNumber } from '../services/twilioService.js';
 import { exotelCredentials, exotelWebhookToken, getTelephonyConfig, publicBaseUrl } from '../repositories/telephonyConfigRepository.js';
 import { ariaExotelClient } from '../telephony/exotel/service.js';
 import { getDb } from '../db/index.js';
+import { briefForAria } from '../services/customerBriefService.js';
 import { attachAriaSession, getOverflowSettings } from './overflow.js';
 import { getTwilioStatus } from '../services/twilioService.js';
 import { config } from '../config/env.js';
@@ -181,7 +182,8 @@ export class AriaStream {
     const parent = (await attachAriaSession(s.call_sid, id));
     const lead = (parent?.lead_id && (await getDb().prepare('SELECT id, name, company FROM leads WHERE id = ?').get(parent.lead_id)))
       || (from ? (await getDb().prepare('SELECT id, name, company FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(from)) : null);
-    initSession(id, { customerName: lead?.name || 'there', customerPhone: from, customerCompany: lead?.company || '', agentName: 'Aria', inbound: true, leadId: lead?.id || null,
+    const customerBrief = lead ? (await briefForAria({ leadId: lead.id })) : null; // customer memory: what they already told us
+    initSession(id, { customerName: lead?.name || 'there', customerPhone: from, customerCompany: lead?.company || '', agentName: 'Aria', inbound: true, leadId: lead?.id || null, customerBrief,
       campaignName: 'Inbound', campaignObjective: 'help the caller, answer from approved facts, and take a callback request for the team', timezone: 'Asia/Kolkata' });
     const callLogId = await saveCallLog({ sessionId: id, campaignId: null, customerName: lead?.name || 'Caller', customerPhone: from, status: 'active', startTime: new Date().toISOString() }).catch(() => null);
     updateSessionMetadata(id, { callLogId, channel: 'phone', inbound: true, emptyTurns: 0, parentCallId: parent?.id || null, callSid: s.call_sid || null, startTime: new Date().toISOString() });

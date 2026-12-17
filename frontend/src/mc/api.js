@@ -13,6 +13,7 @@ export const auth = {
   logout: () => data(api.post('/auth/logout')),
   switchboard: () => data(api.get('/auth/switchboard')),
   setAgentStatus: status => data(api.put('/auth/me/agent-status', { status })),
+  setLeave: until => data(api.put('/auth/me/leave', { until })),
   changePassword: body => data(api.post('/auth/password', body)),
 };
 
@@ -34,6 +35,9 @@ export const org = {
   createUser: body => data(api.post('/users', body)),
   updateUser: (id, body) => data(api.patch(`/users/${id}`, body)),
   resetPassword: id => data(api.post(`/users/${id}/reset-password`)),
+  departments: params => data(api.get('/departments', { params })),
+  createDepartment: body => data(api.post('/departments', body)),
+  updateDepartment: (id, body) => data(api.patch(`/departments/${id}`, body)),
   audit: params => data(api.get('/audit', { params })),
 };
 
@@ -44,6 +48,8 @@ export const telephony = {
   test: () => data(api.post('/telephony-config/test')),
   overflow: () => data(api.get('/telephony-config/aria-overflow')),
   saveOverflow: body => data(api.put('/telephony-config/aria-overflow', body)),
+  callMenu: () => data(api.get('/telephony-config/call-menu')),
+  saveCallMenu: body => data(api.put('/telephony-config/call-menu', body)),
 };
 
 export const crm = {
@@ -52,6 +58,8 @@ export const crm = {
   createLead: body => data(api.post('/leads', body)),
   updateLead: (id, body) => data(api.patch(`/leads/${id}`, body)),
   addNote: (id, notes) => data(api.post(`/leads/${id}/notes`, { notes })),
+  brief: id => data(api.get(`/leads/${id}/brief`)),
+  refreshBrief: id => data(api.post(`/leads/${id}/brief/refresh`)),
   assign: (leadIds, assigneeId) => data(api.post('/leads/assign', { leadIds, assigneeId })),
   distribute: body => data(api.post('/leads/distribute', body)),
   /** Phase 7: explainable priority suggestions. */
@@ -121,7 +129,13 @@ export const compliance = {
 
 export const reports = {
   list: () => data(api.get('/reports')),
-  get: (key, { from, to }) => data(api.get(`/reports/${key}`, { params: { from, to, tz: tz() } })),
+  get: (key, { from, to, departmentId }) => data(api.get(`/reports/${key}`, { params: { from, to, tz: tz(), departmentId: departmentId || undefined } })),
   /** Same-origin link; the session cookie authorises it and the server audits the export. */
-  downloadUrl: (key, format, { from, to }) => `/api/reports/${encodeURIComponent(key)}?${new URLSearchParams({ format, from, to, tz: String(tz()) })}`,
+  downloadUrl: (key, format, { from, to, departmentId }) => `/api/reports/${encodeURIComponent(key)}?${new URLSearchParams({ format, from, to, tz: String(tz()), ...(departmentId ? { departmentId } : {}) })}`,
+};
+
+export const notifications = {
+  list: () => data(api.get('/notifications')),
+  read: id => data(api.post(`/notifications/${id}/read`)),
+  readAll: () => data(api.post('/notifications/read-all')),
 };

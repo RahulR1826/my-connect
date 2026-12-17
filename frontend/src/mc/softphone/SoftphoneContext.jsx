@@ -147,6 +147,7 @@ export function SoftphoneProvider({ children }) {
     });
     socket.on('call:activity', c => listeners.current.get('call:activity')?.forEach(fn => fn(c)));
     socket.on('call:analysed', c => listeners.current.get('call:analysed')?.forEach(fn => fn(c)));
+    socket.on('notification:new', n => listeners.current.get('notification:new')?.forEach(fn => fn(n)));
     socket.on('followup:created', f => {
       toast(`Missed call${f.leadName ? ` from ${f.leadName}` : ''}. A call-back follow-up was added for you.`);
       listeners.current.get('followup:created')?.forEach(fn => fn(f));

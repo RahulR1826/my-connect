@@ -102,6 +102,60 @@
 .mc-theme-switch { align-self: center; margin-left: auto; display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink-2); font-size: 13px; cursor: pointer; transition: border-color .15s, color .15s; }
 .mc-theme-switch:hover { border-color: var(--line); color: var(--ink); }
 .mc-theme-switch + .mc-trunk-me { margin-left: 12px; }
+
+/* Notification inbox (top bar) */
+.mc-bell-wrap { position: relative; align-self: center; margin-left: 8px; }
+.mc-bell-wrap + .mc-trunk-me { margin-left: 12px; }
+.mc-bell { position: relative; display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 999px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink-2, var(--ink)); cursor: pointer; transition: border-color .15s, color .15s; }
+.mc-bell:hover, .mc-bell[aria-expanded="true"] { border-color: var(--line); color: var(--ink); }
+.mc-bell:focus-visible { outline: 2px solid var(--line); outline-offset: 2px; }
+.mc-bell-count { position: absolute; top: -5px; right: -6px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 600; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 0 0 2px var(--panel); }
+.mc-bell-panel { position: absolute; top: calc(100% + 10px); right: 0; width: min(380px, calc(100vw - 24px)); max-height: min(520px, calc(100vh - 90px)); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow-pop); z-index: 40; transform-origin: top right; animation: mc-bell-in .16s var(--ease); }
+@keyframes mc-bell-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+/* Phones: the top bar must fit 360px. Night/Day goes icon-only (its title still names it), and the extension
+   moves out of the bar (the dial-pad pill at the bottom shows it). */
+@media (max-width: 560px) {
+  .mc-root .mc-theme-switch { padding: 0; width: 36px; justify-content: center; }
+  .mc-root .mc-theme-switch span { display: none; }
+  .mc-root .mc-bell-wrap { margin-left: 6px; }
+  .mc-root .mc-bell-wrap + .mc-trunk-me { margin-left: 6px; }
+  .mc-root .mc-trunk-me .mc-ext { display: none; }
+  .mc-root .mc-trunk-line > svg { display: none; }
+  .mc-root .mc-trunk .mc-trunk-line { padding: 0 6px 0 2px; }
+  .mc-root .mc-trunk .mc-trunk-me { padding: 0 8px 0 6px; }
+  .mc-root .mc-bell-panel { position: fixed; top: 64px; left: 12px; right: 12px; width: auto; transform-origin: top center; }
+  .mc-root .mc-trunk .mc-trunk-me .mc-select { width: 86px !important; }
+}
+@media (max-width: 560px) and (pointer: coarse) { .mc-root .mc-theme-switch { width: 44px; } }
+@media (max-width: 400px) {
+  .mc-root .mc-trunk-line b { font-size: 12px; letter-spacing: 0; }
+  .mc-root .mc-trunk .mc-trunk-me .mc-select { width: 80px !important; }
+  .mc-root .mc-trunk-menu { padding: 0 10px; }
+}
+@media (prefers-reduced-motion: reduce) { .mc-bell-panel { animation: none; } }
+.mc-bell-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--rule-soft); }
+.mc-bell-head b { font-weight: 600; font-size: 14px; }
+.mc-bell-readall { border: 0; background: none; padding: 4px 0; color: var(--line); font-size: 12.5px; font-weight: 500; cursor: pointer; }
+.mc-bell-readall:hover { text-decoration: underline; }
+.mc-bell-empty { margin: 0; padding: 22px 16px; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.mc-bell-list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
+.mc-bell-item { width: 100%; display: flex; align-items: flex-start; gap: 10px; padding: 10px; border: 0; border-radius: 8px; background: none; text-align: left; color: var(--ink); cursor: pointer; }
+.mc-bell-item:hover, .mc-bell-item:focus-visible { background: var(--surface); outline: none; }
+.mc-bell-item.is-unread { background: var(--line-wash); }
+.mc-bell-item.is-unread:hover { background: var(--rule-soft); }
+.mc-bell-icon { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--surface); color: var(--muted); }
+.mc-bell-icon-missed_call { background: var(--danger-wash); color: var(--danger); }
+.mc-bell-icon-follow_up_due { background: var(--signal-wash); color: var(--warn); }
+.mc-bell-icon-callback_request { background: var(--line-wash); color: var(--line); }
+.mc-bell-icon-leads_assigned { background: var(--good-wash); color: var(--good); }
+.mc-bell-icon-lead_handover { background: var(--line-wash); color: var(--line); }
+.mc-bell-icon-welcome_back { background: var(--good-wash); color: var(--good); }
+.mc-bell-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.mc-bell-text b { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.mc-bell-text span { font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.mc-bell-text small { font-size: 11.5px; color: var(--faint); }
+.mc-bell-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 999px; background: var(--line); }
+@media (pointer: coarse) { .mc-bell { width: 44px; height: 44px; } }
 @media (pointer: coarse) { .mc-theme-switch { height: 44px; padding: 0 14px; } .mc-geo-zoom button { width: 44px; height: 44px; } }
 .mc-trunk-me { margin-left: auto; display: flex; align-items: center; gap: 12px; padding: 0 16px 0 20px; border-left: 1px solid var(--rule-soft); }
 .mc-ext { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; }
@@ -1147,3 +1201,40 @@ button.mc-check.is-on { background: var(--good); border-color: var(--good); curs
 .mc-comp-fieldset .mc-panel-body > * + * { margin-top: 12px; }
 .mc-table tr.is-muted td { color: var(--muted); }
 @media (max-width: 760px) { .mc-alerts li { grid-template-columns: auto 1fr; } .mc-alerts li > .mc-btn { grid-column: 2; justify-self: start; } }
+
+/* Customer memory: the running brief on the lead page and in the call panel. */
+.mc-brief { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; line-height: 1.45; }
+.mc-brief.is-compact { gap: 6px; font-size: 12.5px; padding: 10px 12px; border-radius: 10px; background: var(--line-wash); max-height: 300px; overflow-y: auto; }
+.mc-brief-head { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--line); font-size: 12px; }
+.mc-brief-owner { margin: 0; color: var(--ink); font-weight: 500; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.mc-brief-leave, .mc-leave-chip { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 10px; background: var(--signal-wash); color: var(--warn); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.mc-leave-chip { padding: 4px 10px; font-size: 12.5px; }
+.mc-brief-lines { margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.mc-brief-lines > div { display: grid; grid-template-columns: 92px 1fr; gap: 8px; }
+.mc-brief.is-compact .mc-brief-lines > div { grid-template-columns: 1fr; gap: 0; }
+.mc-brief-lines dt { color: var(--muted); font-size: 12px; font-weight: 500; }
+.mc-brief-lines dd { margin: 0; color: var(--ink); }
+.mc-brief-facts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; color: var(--ink); }
+.mc-brief-facts li { display: flex; gap: 6px; align-items: baseline; }
+.mc-brief-facts svg { flex: none; color: var(--muted); transform: translateY(2px); }
+.mc-brief-empty, .mc-brief-status { margin: 0; color: var(--muted); font-size: 12.5px; }
+.mc-brief-sub { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.mc-brief-toggle { align-self: flex-start; border: 0; background: none; padding: 0; font: inherit; font-size: 12px; color: var(--line); cursor: pointer; text-decoration: underline; }
+.mc-brief-calls { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mc-brief-calls li { border-left: 2px solid var(--rule); padding-left: 8px; }
+.mc-brief-call-head { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.mc-brief-call-head b { color: var(--ink); font-weight: 600; }
+.mc-brief-calls p { margin: 2px 0 0; color: var(--ink); }
+@media (max-width: 700px) { .mc-root .mc-leave-chip { font-size: 11px; padding: 3px 6px; white-space: normal; } }
+
+/* Call menu: editor rows on Telephony, the greeting preview, and the keys on the customer phone. */
+.mc-menu-row { display: grid; grid-template-columns: 78px minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 12px; align-items: end; }
+@media (max-width: 760px) { .mc-menu-row { grid-template-columns: 78px minmax(0, 1fr); } }
+.mc-menu-greeting { padding: 12px 14px; border-radius: 10px; background: var(--line-wash); font-size: 13.5px; }
+.mc-menu-greeting b { display: block; font-size: 12.5px; color: var(--line); margin-bottom: 4px; }
+.mc-menu-greeting p { margin: 0 0 6px; color: var(--ink); }
+.mc-menu-greeting small { color: var(--muted); font-size: 12px; }
+.mc-handset-menu-text { color: #e6e9f5 !important; font-size: 14px !important; line-height: 1.45; margin: 0 4px 6px; }
+.mc-keypad button { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
+.mc-keypad-sub { font-size: 10.5px; color: #9fb0ff; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mc-dock-menu { margin: 2px 0 0; font-size: 12.5px; font-weight: 600; color: var(--line); }

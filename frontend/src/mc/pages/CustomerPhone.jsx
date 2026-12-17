@@ -19,7 +19,7 @@ export default function CustomerPhone() {
   const [handset, setHandset] = useState(null); // registered { phone, anyNumber }
   const [online, setOnline] = useState(false);
   const [sb, setSb] = useState(null);
-  const [screen, setScreen] = useState('setup'); // setup | home | calling | incoming | live | ended
+  const [screen, setScreen] = useState('setup'); // setup | home | menu | calling | incoming | live | ended
   const [digits, setDigits] = useState('');
   const [callId, setCallId] = useState(null);
   const [status, setStatus] = useState('');
@@ -36,6 +36,8 @@ export default function CustomerPhone() {
   const stopRing = useRef(null);
   const callIdRef = useRef(null);
   const queued = useRef([]);
+  const menuTimer = useRef(null);
+  const [menu, setMenu] = useState(null); // the call menu being played: { greeting, options }
   callIdRef.current = callId;
 
   useEffect(() => { auth.switchboard().then(setSb).catch(() => {}); }, []);
@@ -89,7 +91,7 @@ export default function CustomerPhone() {
     s.on('call:ended', ({ message }) => {
       ringOff(); closeLink(); setCallId(null); setStatus(message || 'Call ended'); setScreen('ended');
     });
-    return () => { s.close(); ringOff(); closeLink(); };
+    return () => { s.close(); ringOff(); closeLink(); try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } clearTimeout(menuTimer.current); };
   }, []);
 
   const emit = (ev, data) => new Promise(r => socketRef.current.emit(ev, data, r));
@@ -102,11 +104,31 @@ export default function CustomerPhone() {
     setHandset(r.handset); setNumber(r.handset.phone); setScreen('home');
     localStorage.setItem(STORE, JSON.stringify({ phone: r.handset.phone, anyNumber, registered: true }));
   };
-  const dial = async () => {
+  const speak = text => {
+    try { window.speechSynthesis?.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = 'en-IN'; u.rate = 1; window.speechSynthesis?.speak(u); } catch { /* no speech: the text is on screen */ }
+  };
+  const hush = () => { try { window.speechSynthesis?.cancel(); } catch { /* ignore */ } clearTimeout(menuTimer.current); };
+  const placeCall = async ({ extension = '', menuKey } = {}) => {
+    hush();
     setError('');
-    const r = await emit('customer:dial', { extension: digits });
-    if (!r?.ok) { setError(r?.message || 'The call could not be placed'); return; }
-    setCallId(r.callId); setStatus(digits ? `Dialling extension ${digits}…` : 'Connecting you to the next available person…'); setScreen('calling');
+    const r = await emit('customer:dial', menuKey ? { menuKey } : { extension });
+    if (!r?.ok) { setError(r?.message || 'The call could not be placed'); setScreen('home'); return; }
+    const opt = menuKey && menu?.options.find(o => o.key === menuKey);
+    setCallId(r.callId);
+    setStatus(opt ? `You pressed ${opt.key}. Connecting you to ${opt.label}…` : extension ? `Dialling extension ${extension}…` : 'Connecting you to the next available person…');
+    setScreen('calling');
+  };
+  const dial = async () => {
+    if (digits) return placeCall({ extension: digits });
+    // Like a real line: the call menu plays first ("Press 1 for Sakas…"). Pressing nothing connects as usual.
+    const fresh = await auth.switchboard().catch(() => sb);
+    if (fresh) setSb(fresh);
+    const m = fresh?.callMenu;
+    if (!m?.enabled) return placeCall({});
+    setMenu(m); setScreen('menu'); speak(m.greeting);
+    clearTimeout(menuTimer.current);
+    menuTimer.current = setTimeout(() => placeCall({}), 20000);
+    return undefined;
   };
   const answer = async () => {
     ringOff();
@@ -154,6 +176,25 @@ export default function CustomerPhone() {
             </div>
             {error && <p className="mc-handset-error" role="alert">{error}</p>}
             <button className="mc-handset-link" type="button" onClick={() => { setScreen('setup'); localStorage.removeItem(STORE); }}>Change this phone’s number</button>
+          </div>
+        )}
+
+        {screen === 'menu' && menu && (
+          <div className="mc-handset-screen">
+            <p className="mc-handset-label">Calling {sb ? fmt(sb.incomingNumber) : 'the central number'}</p>
+            <p className="mc-handset-menu-text" aria-live="polite">{menu.greeting}</p>
+            <div className="mc-keypad">
+              {KEYS.map(k => {
+                const opt = menu.options.find(o => o.key === k);
+                return (
+                  <button key={k} type="button" disabled={!opt} onClick={() => placeCall({ menuKey: k })} aria-label={opt ? `Press ${k} for ${opt.label}` : k}>
+                    {k}{opt && <small className="mc-keypad-sub">{opt.label}</small>}
+                  </button>
+                );
+              })}
+            </div>
+            <button className="mc-handset-link" type="button" onClick={() => placeCall({})}>Stay on the line</button>
+            <div className="mc-handset-row is-single"><button className="mc-handset-end" type="button" onClick={() => { hush(); setScreen('home'); }} aria-label="Hang up"><PhoneOff size={22} /></button></div>
           </div>
         )}
 

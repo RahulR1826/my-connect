@@ -18,6 +18,12 @@ const CALL_STATUS = { initiated: 'Dialling', ringing: 'Ringing', answered: 'Answ
 const SOURCE = { excel_import: 'Excel import', csv_import: 'CSV import', inbound_call: 'Incoming call', manual: 'Added by hand', ai_campaign: 'AI campaign' };
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
 
+/** Narrows a scoped WHERE to people in one department (on top of branch isolation, never instead of it). */
+function inDepartment(w, personCol, departmentId) {
+  if (!departmentId) return w;
+  return { sql: `(${w.sql}) AND ${personCol} IN (SELECT id FROM users WHERE department_id = ?)`, params: [...w.params, departmentId] };
+}
+
 const MANAGERS = ['super_admin', 'branch_admin', 'team_leader'];
 const ALL = [...MANAGERS, 'employee'];
 
@@ -25,9 +31,9 @@ export const REPORTS = {
   agents: {
     title: 'Agent performance', roles: ALL, dated: true,
     description: 'Calls, talk time, conversions and follow-up discipline for each person.',
-    async build(scope, range) {
-      const rows = (await agg.employeePerformance(scope, range)).map(r => ({
-        name: r.name, extension: r.extension, team: r.teamName || '', branch: r.branchName || '',
+    async build(scope, range, opts = {}) {
+      const rows = (await agg.employeePerformance(scope, range, { departmentId: opts.departmentId })).map(r => ({
+        name: r.name, extension: r.extension, team: r.teamName || '', department: r.departmentName || '', branch: r.branchName || '',
         calls: r.calls, answered: r.answered, missed: r.missed, answerRate: pct(r.answered, r.calls),
         talkSec: r.talkSec, avgSec: r.answered ? Math.round(r.talkSec / r.answered) : 0,
         conversions: r.conversions, openLeads: r.openLeads, followUpsDone: r.followUpsDone, overdue: r.overdueFollowUps,
@@ -35,7 +41,7 @@ export const REPORTS = {
       const t = rows.reduce((s, r) => ({ calls: s.calls + r.calls, answered: s.answered + r.answered, talk: s.talk + r.talkSec, conv: s.conv + r.conversions }), { calls: 0, answered: 0, talk: 0, conv: 0 });
       return {
         columns: [
-          { key: 'name', label: 'Name' }, { key: 'extension', label: 'Ext' }, { key: 'team', label: 'Team' },
+          { key: 'name', label: 'Name' }, { key: 'extension', label: 'Ext' }, { key: 'team', label: 'Team' }, { key: 'department', label: 'Department' },
           ...(scope.role === 'super_admin' && !scope.branchId ? [{ key: 'branch', label: 'Branch' }] : []),
           { key: 'calls', label: 'Calls', type: 'int' }, { key: 'answered', label: 'Answered', type: 'int' }, { key: 'missed', label: 'Missed', type: 'int' },
           { key: 'answerRate', label: 'Answer rate', type: 'percent' }, { key: 'talkSec', label: 'Talk time', type: 'duration' },
@@ -55,8 +61,8 @@ export const REPORTS = {
   calls: {
     title: 'Call log', roles: ALL, dated: true,
     description: 'Every call in the period with its outcome, one row per call.',
-    async build(scope, { from, to }) {
-      const w = scopeWhere(scope, CALL_COLS);
+    async build(scope, { from, to }, opts = {}) {
+      const w = inDepartment(scopeWhere(scope, CALL_COLS), 'c.employee_id', opts.departmentId);
       const rows = (await getDb().prepare(`SELECT c.started_at, c.direction, c.status, c.customer_phone, c.duration_sec, c.ring_sec, c.disposition, c.disposition_notes,
           c.dialed_extension, c.transferred_from_call_id, c.disposition_status,
           l.name AS lead_name, u.name AS employee_name, c.extension, b.code AS branch_code
@@ -93,8 +99,8 @@ export const REPORTS = {
   outcomes: {
     title: 'Call outcomes', roles: ALL, dated: true,
     description: 'How calls ended, by disposition, and what share of connected calls each makes up.',
-    async build(scope, { from, to }) {
-      const w = scopeWhere(scope, CALL_COLS);
+    async build(scope, { from, to }, opts = {}) {
+      const w = inDepartment(scopeWhere(scope, CALL_COLS), 'c.employee_id', opts.departmentId);
       const counts = (await getDb().prepare(`SELECT c.disposition, COUNT(*) AS n, SUM(c.duration_sec) AS talk FROM calls c
         WHERE ${w.sql} AND c.started_at >= ? AND c.started_at < ? AND c.disposition IS NOT NULL GROUP BY c.disposition`).all(...w.params, from, to));
       const by = Object.fromEntries(counts.map(r => [r.disposition, r]));
@@ -122,8 +128,8 @@ export const REPORTS = {
   leads: {
     title: 'Lead pipeline', roles: ALL, dated: false,
     description: 'Every lead you can see, with stage, owner, last call and next follow-up.',
-    async build(scope) {
-      const w = scopeWhere(scope, { branch: 'l.branch_id', team: 'l.team_id', owner: 'l.assigned_to' });
+    async build(scope, range, opts = {}) {
+      const w = inDepartment(scopeWhere(scope, { branch: 'l.branch_id', team: 'l.team_id', owner: 'l.assigned_to' }), 'l.assigned_to', opts.departmentId);
       const rows = (await getDb().prepare(`SELECT l.*, u.name AS owner, u.extension, b.code AS branch_code, t.name AS team_name,
           (SELECT COUNT(*) FROM calls c WHERE c.lead_id = l.id) AS calls
         FROM leads l JOIN branches b ON b.id = l.branch_id LEFT JOIN users u ON u.id = l.assigned_to LEFT JOIN teams t ON t.id = l.team_id
@@ -157,8 +163,8 @@ export const REPORTS = {
   followups: {
     title: 'Follow-ups', roles: ALL, dated: true,
     description: 'Call-backs scheduled in the period and whether they happened.',
-    async build(scope, { from, to }) {
-      const w = scopeWhere(scope, { branch: 'f.branch_id', team: 'f.team_id', owner: 'f.employee_id' });
+    async build(scope, { from, to }, opts = {}) {
+      const w = inDepartment(scopeWhere(scope, { branch: 'f.branch_id', team: 'f.team_id', owner: 'f.employee_id' }), 'f.employee_id', opts.departmentId);
       const now = new Date().toISOString();
       const rows = (await getDb().prepare(`SELECT f.*, l.name AS lead_name, l.phone, u.name AS employee_name, u.extension, b.code AS branch_code
         FROM follow_ups f JOIN leads l ON l.id = f.lead_id LEFT JOIN users u ON u.id = f.employee_id JOIN branches b ON b.id = f.branch_id
@@ -192,8 +198,8 @@ export const REPORTS = {
   quality: {
     title: 'Call quality', roles: ALL, dated: true,
     description: 'AI quality score, customer mood, summary and coaching for each recorded call.',
-    async build(scope, { from, to }) {
-      const w = scopeWhere(scope, CALL_COLS);
+    async build(scope, { from, to }, opts = {}) {
+      const w = inDepartment(scopeWhere(scope, CALL_COLS), 'c.employee_id', opts.departmentId);
       const rows = (await getDb().prepare(`SELECT c.started_at, c.mode, c.ai_summary, c.ai_sentiment, r.qa_score, r.qa_summary, l.name AS lead_name, u.name AS employee_name, c.extension
         FROM call_recordings r JOIN calls c ON c.id = r.call_id LEFT JOIN leads l ON l.id = c.lead_id LEFT JOIN users u ON u.id = c.employee_id
         WHERE ${w.sql} AND r.qa_status = 'done' AND c.started_at >= ? AND c.started_at < ? ORDER BY c.started_at DESC LIMIT ?`).all(...w.params, from, to, MAX_ROWS))
@@ -244,13 +250,15 @@ export const REPORTS = {
 };
 
 export function reportsFor(role) {
-  return Object.entries(REPORTS).filter(([, r]) => r.roles.includes(role)).map(([key, r]) => ({ key, title: r.title, description: r.description, dated: r.dated }));
+  return Object.entries(REPORTS).filter(([, r]) => r.roles.includes(role))
+    .map(([key, r]) => ({ key, title: r.title, description: r.description, dated: r.dated, byDepartment: key !== 'branches' && role !== 'employee' }));
 }
 
-export async function runReport(key, scope, range) {
+export async function runReport(key, scope, range, opts = {}) {
   const def = REPORTS[key];
   if (!def) throw httpError(404, 'No such report');
   if (!def.roles.includes(scope.role)) throw httpError(403, 'This report is not available to your role', 'FORBIDDEN');
-  const out = await def.build(scope, range);
+  if (opts.departmentId && key === 'branches') throw httpError(400, 'The branch comparison cannot be filtered by department');
+  const out = await def.build(scope, range, opts);
   return { key, title: def.title, description: def.description, dated: def.dated, truncated: false, ...out };
 }

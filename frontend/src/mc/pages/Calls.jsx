@@ -86,6 +86,16 @@ export default function Calls({ vault = false }) {
   );
 }
 
+// What the Recording column says when there is nothing to play yet. People's softphones upload their own
+// recording just after the call; provider recordings (ARIA, Exotel) are fetched by the server.
+function recordingLabel(c) {
+  if (!c.answeredAt) return '—';
+  if (c.recordingStatus === 'pending') return 'Fetching…';
+  if (c.recordingStatus === 'failed') return 'Not available';
+  if (c.mode?.startsWith('ai_')) return 'Not recorded';
+  return 'Uploading…';
+}
+
 function CallIcon({ c }) {
   if (c.status === 'missed' && c.direction === 'inbound') return <PhoneMissed size={15} color="var(--danger)" />;
   if (c.status === 'transferred') return <ArrowRightLeft size={15} color="var(--muted)" />;
@@ -101,7 +111,7 @@ function CallRow({ c, isManager, isAdmin, showBranch, open, onToggle }) {
       <tr>
         <td className="mc-nowrap mc-muted">{dateTime(c.startedAt)}</td>
         <td><span className="mc-row" style={{ gap: 6, flexWrap: 'nowrap' }}><CallIcon c={c} /><span className="mc-nowrap">{c.direction === 'inbound' ? 'Incoming' : 'Outgoing'}</span></span>
-          <div className="mc-cell-sub">{c.transferredFromCallId ? 'Transferred in' : c.direction === 'inbound' && c.dialedExtension ? `Dialled ext ${c.dialedExtension}` : ''}</div></td>
+          <div className="mc-cell-sub">{c.transferredFromCallId ? 'Transferred in' : c.direction === 'inbound' && c.menuKey ? `Pressed ${c.menuKey} for ${c.menuLabel}` : c.direction === 'inbound' && c.dialedExtension ? `Dialled ext ${c.dialedExtension}` : ''}</div></td>
         <td>{c.leadId ? <Link to={`/leads/${c.leadId}`} className="mc-cell-main" style={{ color: 'inherit' }}>{c.leadName}</Link> : <span className="mc-cell-main">Unknown caller</span>}
           <div className="mc-cell-sub mc-nowrap">{phone(c.customerPhone)}</div></td>
         {isManager && <td>{c.employeeName ? <span className="mc-row" style={{ gap: 6, flexWrap: 'nowrap' }}><span className="mc-nowrap">{c.employeeName}</span>{c.extension && <Ext>{c.extension}</Ext>}</span> : c.mode?.startsWith('ai_') ? <span className="mc-mode" title="Handled by ARIA, the AI calling assistant">ARIA (AI)</span> : <span className="mc-muted">Nobody</span>}</td>}
@@ -115,7 +125,7 @@ function CallRow({ c, isManager, isAdmin, showBranch, open, onToggle }) {
         </td>
         <td>{c.qa ? <button type="button" className="mc-qa-toggle" onClick={() => onToggle(false)} aria-expanded={!!open} aria-label="Show AI summary and quality feedback"><QaChip qa={c.qa} /><ChevronDown size={14} className={open ? 'is-open' : ''} /></button>
           : <span className="mc-muted">—</span>}</td>
-        {isAdmin && <td>{c.recording ? <Button size="sm" variant={playing ? 'primary' : undefined} onClick={() => onToggle(true)} aria-pressed={playing}>{playing ? <Pause size={14} /> : <Play size={14} />}{duration(c.recording.durationSec)}</Button> : <span className="mc-muted">{c.answeredAt ? 'Uploading…' : '—'}</span>}</td>}
+        {isAdmin && <td>{c.recording ? <Button size="sm" variant={playing ? 'primary' : undefined} onClick={() => onToggle(true)} aria-pressed={playing}>{playing ? <Pause size={14} /> : <Play size={14} />}{duration(c.recording.durationSec)}</Button> : <span className="mc-muted">{recordingLabel(c)}</span>}</td>}
       </tr>
       {open && (
         <tr className="mc-player-row"><td colSpan={cols}>

@@ -87,10 +87,10 @@ export async function followUpTotals(scope, { from, to }) {
 }
 
 /** Per-employee performance inside the scope (employees and team leaders). */
-export async function employeePerformance(scope, { from, to }) {
+export async function employeePerformance(scope, { from, to }, { departmentId } = {}) {
   const w = scopeWhere(scope, { branch: 'u.branch_id', team: 'u.team_id', owner: 'u.id' });
   const orgWide = scope.role === 'super_admin' && !scope.branchId;
-  return (await getDb().prepare(`SELECT u.id, u.name, u.extension, u.role, u.agent_status, b.name AS branch_name, t.name AS team_name,
+  return (await getDb().prepare(`SELECT u.id, u.name, u.extension, u.role, u.agent_status, b.name AS branch_name, t.name AS team_name, d.name AS department_name,
       COUNT(c.id) AS calls, SUM(${ANSWERED}) AS answered, SUM(c.status = 'missed') AS missed,
       SUM(COALESCE(c.duration_sec, 0)) AS talk_sec, SUM(c.disposition = 'converted') AS conversions,
       (SELECT COUNT(*) FROM leads l WHERE l.assigned_to = u.id AND l.status IN ('new','contacted','interested','follow_up')) AS open_leads,
@@ -98,13 +98,14 @@ export async function employeePerformance(scope, { from, to }) {
       (SELECT COUNT(*) FROM follow_ups f WHERE f.employee_id = u.id AND f.status = 'completed' AND f.completed_at >= ? AND f.completed_at < ?) AS followups_done,
       (SELECT AVG(r.qa_score) FROM call_recordings r JOIN calls c2 ON c2.id = r.call_id
         WHERE c2.employee_id = u.id AND r.qa_status = 'done' AND c2.started_at >= ? AND c2.started_at < ?) AS qa_avg
-    FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN teams t ON t.id = u.team_id
+    FROM users u LEFT JOIN branches b ON b.id = u.branch_id LEFT JOIN teams t ON t.id = u.team_id LEFT JOIN departments d ON d.id = u.department_id
     LEFT JOIN calls c ON c.employee_id = u.id AND c.started_at >= ? AND c.started_at < ?
-    WHERE ${orgWide ? '1 = 1' : w.sql} AND u.is_active = 1 AND u.role IN ('employee','team_leader')
+    WHERE ${orgWide ? '1 = 1' : w.sql} AND u.is_active = 1 AND u.role IN ('employee','team_leader')${departmentId ? ' AND u.department_id = ?' : ''}
     GROUP BY u.id ORDER BY conversions DESC, answered DESC, u.name`)
-    .all(nowIso(), from, to, from, to, from, to, ...(orgWide ? [] : w.params)))
+    .all(nowIso(), from, to, from, to, from, to, ...(orgWide ? [] : w.params), ...(departmentId ? [departmentId] : [])))
     .map(r => ({
       id: r.id, name: r.name, extension: r.extension, role: r.role, agentStatus: r.agent_status, branchName: r.branch_name, teamName: r.team_name,
+      departmentName: r.department_name || null,
       calls: r.calls || 0, answered: r.answered || 0, missed: r.missed || 0, talkSec: r.talk_sec || 0, conversions: r.conversions || 0,
       openLeads: r.open_leads || 0, overdueFollowUps: r.overdue_followups || 0, followUpsDone: r.followups_done || 0,
       qaAvg: r.qa_avg == null ? null : Math.round(r.qa_avg),

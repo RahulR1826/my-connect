@@ -366,5 +366,117 @@ test('guards: DND leads, softphone required, supervisors-only live board, branch
   closeAll([priya]);
 });
 
+test('inbound: a customer whose person is on leave rings that person\'s team leader first, never the person on leave', async () => {
+  (await q("UPDATE calls SET disposition_status = 'done' WHERE disposition_status = 'awaiting_disposition'").run());
+  const priya = await agent('priya');
+  const arjun = await agent('arjun');
+  const meena = await agent('chnTl');
+  for (const who of ['priya', 'arjun', 'chnTl']) assert.equal((await as(who).put('/auth/me/agent-status', { status: 'available' })).status, 200);
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  assert.equal((await as('priya').put('/auth/me/leave', { until: day })).status, 200);
+  (await q("UPDATE users SET agent_status = 'available' WHERE id = ?").run(users.priya.id)); // even if marked Available by mistake
+  const lead = (await openLeadOf('priya'));
+  (await q("UPDATE leads SET status = 'contacted' WHERE id = ?").run(lead.id));
+  const phone = await handset(lead.phone);
+  let priyaRang = false; priya.on('call:incoming', () => { priyaRang = true; });
+  const meenaRings = next(meena, 'call:incoming');
+  const dialed = await emit(phone, 'customer:dial', {});
+  assert.equal(dialed.ok, true, JSON.stringify(dialed));
+  const ring = await meenaRings;
+  assert.equal(ring.call.leadId, lead.id, 'the call carries the lead, so the brief can be shown');
+  assert.equal(priyaRang, false);
+  await emit(phone, 'customer:hangup', { callId: dialed.callId });
+  await wait(300);
+  assert.equal(priyaRang, false, 'the person on leave was never rung');
+  assert.equal((await as('priya').put('/auth/me/leave', { until: null })).status, 200);
+  for (const who of ['priya', 'arjun', 'chnTl']) await as(who).put('/auth/me/agent-status', { status: 'offline' });
+  closeAll([priya, arjun, meena, phone]);
+  await wait(300);
+});
+
+test('call menu: only the Super Admin sets it, and bad menus are refused with a clear reason', async () => {
+  assert.equal((await as('super').get('/telephony-config/call-menu')).data.menu.enabled, false, 'off until set up');
+  assert.equal((await as('chnAdmin').put('/telephony-config/call-menu', { enabled: true, options: [] })).status, 403);
+  const bad = async (options, re) => {
+    const r = await as('super').put('/telephony-config/call-menu', { enabled: true, options });
+    assert.equal(r.status, 400, JSON.stringify(options)); assert.match(r.data.error, re);
+  };
+  await bad([], /at least one option/);
+  await bad([{ key: '0', userId: users.priya.id }], /key from 1 to 9/);
+  await bad([{ key: '1', userId: users.priya.id }, { key: '1', userId: users.arjun.id }], /used twice/);
+  await bad([{ key: '1' }], /one person or one department/);
+  await bad([{ key: '1', userId: users.priya.id, departmentId: 'x' }], /one person or one department/);
+  await bad([{ key: '1', userId: 'nobody' }], /not an active user/);
+  await bad([{ key: '1', userId: users.super.id }], /employee, team leader or branch admin/);
+  await bad([{ key: '1', userId: users.priya.id, label: 'Priya <script>' }], /simple punctuation/);
+  assert.equal((await as('super').put('/telephony-config/call-menu', { enabled: true, options: [{ key: '1', userId: users.priya.id, extra: 1 }] })).status, 400, 'unknown fields');
+  assert.equal((await as('super').get('/telephony-config/call-menu')).data.menu.enabled, false, 'nothing was saved');
+});
+
+test('call menu: "press 1 for Priya, press 2 for Sales" rings that person or department first, then falls back as usual', async () => {
+  (await q("UPDATE calls SET disposition_status = 'done' WHERE disposition_status = 'awaiting_disposition'").run());
+  const dept = await as('super').post('/departments', { name: 'Sales desk' });
+  assert.equal(dept.status, 201, JSON.stringify(dept.data));
+  (await q('UPDATE users SET department_id = ? WHERE id = ?').run(dept.data.department.id, users.arjun.id));
+  const saved = await as('super').put('/telephony-config/call-menu', { enabled: true, options: [{ key: '2', departmentId: dept.data.department.id, label: 'Sales' }, { key: '1', userId: users.priya.id }] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  assert.deepEqual(saved.data.menu.options.map(o => [o.key, o.label]), [['1', 'Priya'], ['2', 'Sales']], 'sorted, label defaults to the first name');
+  // The public customer page gets the greeting and labels only.
+  const sb = await call('GET', '/auth/switchboard');
+  assert.equal(sb.data.callMenu.greeting, 'Welcome to MY CONNECT. Press 1 for Priya. Press 2 for Sales. Or stay on the line and we will connect you.');
+  assert.deepEqual(sb.data.callMenu.options, [{ key: '1', label: 'Priya' }, { key: '2', label: 'Sales' }]);
+
+  const priya = await agent('priya');
+  const arjun = await agent('arjun');
+  const meena = await agent('chnTl');
+  for (const who of ['priya', 'arjun', 'chnTl']) assert.equal((await as(who).put('/auth/me/agent-status', { status: 'available' })).status, 200);
+  const phone = await handset('+919000000077');
+
+  // Press 1: Priya rings first, and her call panel says what the caller asked for.
+  const priyaRings = next(priya, 'call:incoming');
+  const one = await emit(phone, 'customer:dial', { menuKey: '1' });
+  assert.equal(one.ok, true, JSON.stringify(one));
+  const ring1 = await priyaRings;
+  assert.equal(ring1.call.menuKey, '1');
+  assert.equal(ring1.call.menuLabel, 'Priya');
+  assert.equal(ring1.call.dialedExtension, null);
+  await emit(phone, 'customer:hangup', { callId: one.callId });
+  await wait(300);
+  assert.equal((await q('SELECT menu_key, menu_label FROM calls WHERE id = ?').get(one.callId)).menu_label, 'Priya', 'kept on the call record');
+
+  // Press 2: the Sales department's free person (Arjun) rings first.
+  const arjunRings = next(arjun, 'call:incoming');
+  const two = await emit(phone, 'customer:dial', { menuKey: '2' });
+  assert.equal((await arjunRings).call.menuLabel, 'Sales');
+  await emit(phone, 'customer:hangup', { callId: two.callId });
+  await wait(300);
+
+  // Press 1 while Priya is on a break: the caller is told, and someone else is rung (never left hanging).
+  await as('priya').put('/auth/me/agent-status', { status: 'break' });
+  const told = next(phone, 'call:status', m => /Priya/.test(m.message || ''));
+  let priyaRang = false; priya.on('call:incoming', () => { priyaRang = true; });
+  const otherRings = Promise.race([next(arjun, 'call:incoming'), next(meena, 'call:incoming')]);
+  const three = await emit(phone, 'customer:dial', { menuKey: '1' });
+  assert.match((await told).message, /^Priya is not available right now. Connecting you to the next available person/);
+  assert.equal((await otherRings).call.menuKey, '1', 'whoever covers still sees what the caller asked for');
+  assert.equal(priyaRang, false);
+  await emit(phone, 'customer:hangup', { callId: three.callId });
+  await wait(300);
+
+  // Menu off: a pressed key means nothing; the call connects as usual.
+  assert.equal((await as('super').put('/telephony-config/call-menu', { enabled: false })).status, 200);
+  assert.equal((await call('GET', '/auth/switchboard')).data.callMenu.enabled, false);
+  const four = await emit(phone, 'customer:dial', { menuKey: '1' });
+  assert.equal(four.ok, true);
+  await wait(200);
+  assert.equal((await q('SELECT menu_key FROM calls WHERE id = ?').get(four.callId)).menu_key, null);
+  await emit(phone, 'customer:hangup', { callId: four.callId });
+  await wait(300);
+  for (const who of ['priya', 'arjun', 'chnTl']) await as(who).put('/auth/me/agent-status', { status: 'offline' });
+  (await q('UPDATE users SET department_id = NULL WHERE id = ?').run(users.arjun.id));
+  closeAll([priya, arjun, meena, phone]);
+  await wait(300);
+});
+
 // Close the MySQL pool last, so the test process can exit.
 after(async () => { const { closeDb } = await import('../src/db/index.js'); await closeDb(); });

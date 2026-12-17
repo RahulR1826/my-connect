@@ -7,6 +7,8 @@ import * as followUps from '../repositories/followUpRepository.js';
 import { MAX_IMPORT_BYTES, parseLeadFile } from '../services/leadImportService.js';
 import { audit } from '../services/auditService.js';
 import { notifyAssigned } from '../services/pushService.js';
+import { notify, notifyLeadsAssigned } from '../services/notificationService.js';
+import { getBrief, queueBriefUpdate, updateBrief } from '../services/customerBriefService.js';
 import { decidePriority, decisionStats, recommendLead, recommendMany } from '../ai/leadIntelligence.js';
 import { handle, httpError } from '../utils/httpError.js';
 import { email, idList, isoDate, money, onlyKeys, oneOf, pagination, phone, text } from '../utils/validate.js';
@@ -78,6 +80,14 @@ router.post('/leads/:id/recommendation', handle(async (req, res) => {
 
 router.get('/leads/:id', handle(async (req, res) => res.json((await leads.getLeadDetail(req.scope, req.params.id)))));
 
+// Customer memory: the running brief, for the lead page and the call panel.
+router.get('/leads/:id/brief', handle(async (req, res) => res.json({ brief: (await getBrief(req.scope, req.params.id)) })));
+router.post('/leads/:id/brief/refresh', handle(async (req, res) => {
+  (await getBrief(req.scope, req.params.id)); // same visibility rule as reading it
+  const outcome = (await updateBrief(req.params.id));
+  res.json({ outcome, brief: (await getBrief(req.scope, req.params.id)) });
+}));
+
 function leadFields(b, { partial }) {
   const req = !partial;
   return {
@@ -118,6 +128,7 @@ router.patch('/leads/:id', handle(async (req, res) => {
 
 router.post('/leads/:id/notes', handle(async (req, res) => {
   const note = (await leads.addNote(req.scope, req.params.id, text(req.body?.notes, 'Note', { required: true, max: 2000 })));
+  queueBriefUpdate(req.params.id);
   res.status(201).json({ interaction: note });
 }));
 
@@ -128,7 +139,20 @@ router.post('/leads/assign', requireRole(...MANAGERS), handle(async (req, res) =
   const assigneeId = b.assigneeId === null ? null : text(b.assigneeId, 'Assignee', { required: true, max: 64 });
   const result = (await leads.assignLeads(req.scope, idList(b.leadIds, 'leadIds'), assigneeId));
   (await audit(req, 'lead.assigned', { entity: 'lead', detail: { count: result.assigned, assigneeId } }));
-  if (assigneeId && assigneeId !== req.user.id) notifyAssigned([[assigneeId, result.assigned]]);
+  if (assigneeId && assigneeId !== req.user.id) {
+    // One bell per lead: a customer handed over from someone else gets its own "is now your customer" note pointing
+    // at the brief (up to 10); every other lead is counted in the usual "new leads for you" note.
+    const handover = (result.handedOver || []).slice(0, 10);
+    notifyAssigned([[assigneeId, result.assigned]]);
+    (await notifyLeadsAssigned([[assigneeId, result.assigned - handover.length]]));
+    for (const l of handover) {
+      try {
+        (await notify(assigneeId, { kind: 'lead_handover', title: `${String(l.name).slice(0, 70)} is now your customer`,
+          body: 'Read their customer brief before you call, so they don\'t have to repeat themselves.', link: `/leads/${l.id}`,
+          dedupeKey: `handover:${l.id}:${assigneeId}:${Date.now()}` }));
+      } catch { /* the bell is best-effort; the assignment itself succeeded */ }
+    }
+  }
   res.json(result);
 }));
 
@@ -153,6 +177,7 @@ router.post('/leads/distribute', requireRole(...MANAGERS), handle(async (req, re
   else for (const p of result.perEmployee || []) counts.set(p.employeeId, p.assigned);
   counts.delete(req.user.id);
   notifyAssigned(counts);
+  (await notifyLeadsAssigned(counts));
   res.json(result);
 }));
 

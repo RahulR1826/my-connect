@@ -381,6 +381,65 @@ test('inbound: nobody answers → one missed call and exactly one call-back foll
   assert.equal((await q('SELECT COUNT(*) AS n FROM follow_ups WHERE call_id = ?').get(missed.id)).n, 1, 'exactly one follow-up');
 });
 
+test('inbound: the caller pressed 1 at the call menu, so Exotel is told to ring that person first; 4-digit extensions still work', async () => {
+  (await q("UPDATE users SET agent_status = 'offline' WHERE role IN ('employee','team_leader')").run());
+  (await setStatus('arjun', 'available'));
+  // Menu off: Exotel's Gather URL still gets a valid reply that just asks the caller to hold.
+  const off = await hook('gather', { CallSid: 'g-0', CallFrom: '+919844444440' }, { method: 'GET' });
+  assert.equal(off.status, 200);
+  assert.match(off.headers.get('content-type'), /application\/json/);
+  assert.match(off.data.gather_prompt.text, /stay on the line/);
+  assert.equal((await hook('gather', {}, { method: 'GET', t: 'wrong' })).status, 403, 'token required');
+  const saved = await as('super').put('/telephony-config/call-menu', { enabled: true, options: [{ key: '1', userId: users.arjun.id, label: 'Arjun' }] });
+  assert.equal(saved.status, 200, JSON.stringify(saved.data));
+  // Menu on: the greeting comes from the saved menu, one key, no finish key (Exotel Gather JSON format).
+  const on = await hook('gather', { CallSid: 'g-1', CallFrom: '+919844444440' }, { method: 'GET' });
+  assert.deepEqual(on.data, { gather_prompt: { text: 'Welcome to MY CONNECT. Press 1 for Arjun. Or stay on the line and we will connect you.' }, max_input_digits: 1, finish_on_key: '', input_timeout: 5, repeat_menu: 1 });
+  assert.ok((await as('super').get('/telephony-config')).data.config.exotel.webhookUrls.gather.includes('/api/telephony/exotel/gather?t='), 'shown on Telephony to paste into Exotel');
+  // Exotel's IVR step passes the key as "digits", quoted.
+  const r = await hook('dial-whom', { CallSid: 'in-menu-1', CallFrom: '+919844444444', digits: '"1"' }, { method: 'GET' });
+  assert.equal(r.data, ARJUN_PHONE);
+  const row = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-menu-1'").get());
+  assert.equal(row.menu_key, '1');
+  assert.equal(row.menu_label, 'Arjun');
+  assert.equal(row.dialed_extension, null);
+  for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-menu-1', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  // A key with no option is ignored (normal routing); a 4-digit extension is still an extension.
+  (await setStatus('arjun', 'available'));
+  const ext = (await q('SELECT extension FROM users WHERE id = ?').get(users.arjun.id)).extension;
+  await hook('dial-whom', { CallSid: 'in-menu-2', CallFrom: '+919844444445', digits: `"${ext}"` }, { method: 'GET' });
+  const row2 = (await q("SELECT * FROM calls WHERE provider_call_id = 'in-menu-2'").get());
+  assert.equal(row2.dialed_extension, ext);
+  assert.equal(row2.menu_key, null);
+  for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-menu-2', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  (await setStatus('arjun', 'available'));
+  await hook('dial-whom', { CallSid: 'in-menu-3', CallFrom: '+919844444446', digits: '"7"' }, { method: 'GET' });
+  assert.equal((await q("SELECT menu_key FROM calls WHERE provider_call_id = 'in-menu-3'").get()).menu_key, null, 'no option on key 7');
+  for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-menu-3', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  assert.equal((await as('super').put('/telephony-config/call-menu', { enabled: false })).status, 200);
+  (await setStatus('arjun', 'offline'));
+});
+
+test('inbound: when the lead owner is on leave, their team leader is rung first, and the owner is never rung', async () => {
+  const TL_PHONE = '+919800000005';
+  const tlPhoneBefore = (await q('SELECT phone FROM users WHERE id = ?').get(users.chnTl.id)).phone;
+  (await q("UPDATE users SET agent_status = 'offline' WHERE role IN ('employee','team_leader')").run());
+  // Arjun is on leave but (wrongly) still marked Available: leave must win.
+  (await q("UPDATE users SET agent_status = 'available', leave_from = ?, leave_until = ? WHERE id = ?").run(new Date().toISOString(), new Date(Date.now() + 86400000).toISOString(), users.arjun.id));
+  (await q("UPDATE users SET agent_status = 'available', phone = ? WHERE id = ?").run(TL_PHONE, users.chnTl.id));
+  const lead = (await q(`SELECT * FROM leads WHERE assigned_to = ? ORDER BY name LIMIT 1`).get(users.arjun.id));
+  const r = await hook('dial-whom', { CallSid: 'in-leave', CallFrom: lead.phone }, { method: 'GET' });
+  assert.equal(r.data, TL_PHONE, 'the backup (team leader) covers');
+  for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-leave', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  // With the team leader away too, an on-leave person is still never offered a call.
+  (await q("UPDATE users SET agent_status = 'offline' WHERE id = ?").run(users.chnTl.id));
+  const r2 = await hook('dial-whom', { CallSid: 'in-leave-2', CallFrom: '+919833333333' }, { method: 'GET' });
+  assert.equal(r2.data, '', 'nobody else is available, and Arjun is on leave');
+  for (let i = 0; i < 3; i++) await hook('passthru', { CallSid: 'in-leave-2', DialCallStatus: 'no-answer' }, { method: 'GET' });
+  (await q("UPDATE users SET agent_status = 'offline', leave_from = NULL, leave_until = NULL WHERE id = ?").run(users.arjun.id));
+  (await q('UPDATE users SET phone = ? WHERE id = ?').run(tlPhoneBefore, users.chnTl.id));
+});
+
 test('inbound: a missed call to a person with no branch (Super Admin extension) still leaves one follow-up, owned in a branch', async () => {
   (await q("UPDATE users SET agent_status = 'offline' WHERE role IN ('employee','team_leader','super_admin')").run());
   const ext = (await q('SELECT extension FROM users WHERE id = ?').get(users.super.id)).extension || '1000';

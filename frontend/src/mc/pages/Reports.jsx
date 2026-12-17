@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FileSpreadsheet, FileText, Sheet } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import { reports } from '../api';
+import { org, reports } from '../api';
 import { dateTime, duration, inr, num } from '../format';
 import { Empty, ErrorNote, Loading, PageHeader, useLoad } from '../ui';
 
@@ -58,7 +58,13 @@ export default function Reports() {
     return { from: r.from.toISOString(), to: r.to.toISOString() };
   }, [preset, custom, customBad]);
 
-  const report = useLoad(() => (key && range ? reports.get(key, range) : Promise.resolve(null)), [key, range?.from, range?.to]);
+  // Department filter (managers only; the server checks the department is one the viewer can see).
+  const depts = useLoad(() => (user.role === 'employee' ? Promise.resolve({ departments: [] }) : org.departments()), []);
+  const [departmentId, setDepartmentId] = useState('');
+  const deptFor = def?.byDepartment ? departmentId : '';
+  const query = range ? { ...range, departmentId: deptFor } : null;
+
+  const report = useLoad(() => (key && query ? reports.get(key, query) : Promise.resolve(null)), [key, range?.from, range?.to, deptFor]);
   const data = report.data;
 
   return (
@@ -93,10 +99,16 @@ export default function Reports() {
                   )}
                 </>
               ) : <span className="mc-muted">Shows things as they stand right now.</span>}
+              {def?.byDepartment && (depts.data?.departments?.length > 0) && (
+                <select className="mc-select mc-report-dept" aria-label="Department" value={departmentId} onChange={e => setDepartmentId(e.target.value)}>
+                  <option value="">All departments</option>
+                  {depts.data.departments.map(d => <option key={d.id} value={d.id}>{d.name}{d.branchName && user.role === 'super_admin' ? ` (${d.branchName})` : ''}</option>)}
+                </select>
+              )}
               <div className="mc-report-downloads" role="group" aria-label="Download">
-                <DownloadLink disabled={!range || !key} href={key && range && reports.downloadUrl(key, 'csv', range)} icon={FileText} label="CSV" />
-                <DownloadLink disabled={!range || !key} href={key && range && reports.downloadUrl(key, 'xlsx', range)} icon={FileSpreadsheet} label="Excel" />
-                <DownloadLink disabled={!range || !key} href={key && range && reports.downloadUrl(key, 'pdf', range)} icon={Sheet} label="PDF" />
+                <DownloadLink disabled={!query || !key} href={key && query && reports.downloadUrl(key, 'csv', query)} icon={FileText} label="CSV" />
+                <DownloadLink disabled={!query || !key} href={key && query && reports.downloadUrl(key, 'xlsx', query)} icon={FileSpreadsheet} label="Excel" />
+                <DownloadLink disabled={!query || !key} href={key && query && reports.downloadUrl(key, 'pdf', query)} icon={Sheet} label="PDF" />
               </div>
             </div>
             {customBad && <p className="mc-report-warn" role="alert">Choose a first day that comes before the last day.</p>}

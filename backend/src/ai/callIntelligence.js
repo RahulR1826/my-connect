@@ -179,6 +179,8 @@ export async function analyseCall(callId) {
 async function finish(callId) {
   const out = (await insightsRow(callId));
   try { onAnalysed(callId); } catch { /* realtime is best-effort */ }
+  // Customer memory: fold this call's summary into the customer's brief.
+  import('../services/customerBriefService.js').then(m => m.queueBriefForCall(callId)).catch(e => logger.warn(`Customer brief not queued for call ${callId}: ${e.message}`));
   return out;
 }
 

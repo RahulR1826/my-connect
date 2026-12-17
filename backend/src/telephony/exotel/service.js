@@ -27,12 +27,16 @@ import { claimForAria } from '../../aria/overflow.js';
 import { agentOnLiveCall, missCall, prepareOutbound, publish, setStatus, userRow } from '../callService.js';
 import { createExotelClient, ExotelError } from './client.js';
 import { assertCallable } from '../../compliance/suppression.js';
+import { backupFor, onLeave } from '../../services/leaveService.js';
+import { menuCandidates, menuPerson, resolveMenuKey } from '../../services/callMenuService.js';
 
 // ── Injection points (tests replace the HTTP layer and the analysis queue) ──
 let fetchImpl = (...a) => globalThis.fetch(...a);
 let onRecordingSaved = () => {};
 export function _setFetch(fn) { fetchImpl = fn; }
 export function setRecordingHandler(fn) { onRecordingSaved = fn; }
+/** Hand a saved recording to the AI review (also used for ARIA's Twilio recordings). */
+export function recordingSaved(callId) { onRecordingSaved(callId); }
 
 /** The configured Exotel client, for ARIA's AgentStream calls. */
 export function ariaExotelClient() { return client(); }
@@ -208,7 +212,7 @@ function validRecordingUrl(u) {
 // ── Webhook: inbound routing (Connect applet, "dial whom" URL) ───────────────
 /** Employees who can take a carrier call: active, Available, have a phone, not already on a call. */
 async function routableForPhone(u) {
-  return Boolean(u && u.is_active && u.agent_status === 'available' && /^\+\d{8,15}$/.test(normalizeNumber(String(u.phone || ''))) && !(await agentOnLiveCall(u.id)));
+  return Boolean(u && u.is_active && u.agent_status === 'available' && !onLeave(u) && /^\+\d{8,15}$/.test(normalizeNumber(String(u.phone || ''))) && !(await agentOnLiveCall(u.id)));
 }
 
 async function pool(branchId) {
@@ -239,15 +243,23 @@ export async function dialWhom(p, opts = {}) {
 
   let call = (await byProviderId(sid));
   if (!call) {
-    const target = digits ? (await db.prepare('SELECT * FROM users WHERE extension = ? AND is_active = 1').get(digits)) : null;
+    // One digit pressed at the call menu ("Press 1 for Sakas") is a menu key; anything longer is an extension, as before.
+    const menuOption = digits.length === 1 ? (await resolveMenuKey(digits)) : null;
+    const ext = menuOption ? '' : digits;
+    const target = ext ? (await db.prepare('SELECT * FROM users WHERE extension = ? AND is_active = 1').get(ext)) : null;
+    const menuUser = (await menuPerson(menuOption));
+    const latestLead = () => db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(from);
     const lead = target
       ? (await db.prepare('SELECT * FROM leads WHERE branch_id = ? AND phone = ?').get(target.branch_id, from))
-      : (await db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(from));
+      : menuUser
+        ? ((await db.prepare('SELECT * FROM leads WHERE branch_id = ? AND phone = ?').get(menuUser.branch_id, from)) || (await latestLead()))
+        : (await latestLead());
     const id = newId();
     try {
-      (await db.prepare(`INSERT INTO calls (id, direction, mode, provider, provider_call_id, provider_status, central_number_used, customer_phone, lead_id, branch_id, dialed_extension, status, route_attempts, started_at)
-        VALUES (?, 'inbound', 'human', 'exotel', ?, 'ringing', ?, ?, ?, ?, ?, 'ringing', '[]', ?)`).run(
-        id, sid, cfg.incomingNumber, /^\+\d{8,15}$/.test(from) ? from : (from || 'unknown'), lead?.id || null, target?.branch_id || lead?.branch_id || null, digits || null, nowIso()));
+      (await db.prepare(`INSERT INTO calls (id, direction, mode, provider, provider_call_id, provider_status, central_number_used, customer_phone, lead_id, branch_id, dialed_extension, menu_key, menu_label, status, route_attempts, started_at)
+        VALUES (?, 'inbound', 'human', 'exotel', ?, 'ringing', ?, ?, ?, ?, ?, ?, ?, 'ringing', '[]', ?)`).run(
+        id, sid, cfg.incomingNumber, /^\+\d{8,15}$/.test(from) ? from : (from || 'unknown'), lead?.id || null, target?.branch_id || menuUser?.branch_id || lead?.branch_id || null, ext || null,
+        menuOption?.key || null, menuOption?.label || null, nowIso()));
     } catch (e) { if (!String(e.message).includes('UNIQUE')) throw e; }
     call = (await byProviderId(sid));
   }
@@ -275,7 +287,15 @@ export async function dialWhom(p, opts = {}) {
   const target = call.dialed_extension ? (await db.prepare('SELECT * FROM users WHERE extension = ? AND is_active = 1').get(call.dialed_extension)) : null;
   const queue = [];
   if (target) queue.push(target.id);
-  if (lead?.assigned_to) queue.push(lead.assigned_to);
+  // The person (or department) the caller asked for at the call menu comes next; then the usual order.
+  const menuOption = call.menu_key ? (await resolveMenuKey(call.menu_key)) : null;
+  for (const id of (await menuCandidates(menuOption))) if (!queue.includes(id)) queue.push(id);
+  if (lead?.assigned_to) {
+    // The customer's own person first. If they are on leave, their backup (team leader) covers, with the brief.
+    const owner = (await userRow(lead.assigned_to));
+    if (onLeave(owner)) { const backup = (await backupFor(owner)); if (backup) queue.push(backup.id); }
+    else queue.push(lead.assigned_to);
+  }
   for (const id of (await pool(call.branch_id))) queue.push(id);
 
   for (const id of queue) {

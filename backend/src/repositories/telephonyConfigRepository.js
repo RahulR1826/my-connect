@@ -89,7 +89,7 @@ export async function exotelWebhookUrls() {
   // The token travels in the query string only: credentials in the URL (wss://user:pass@host) hide the host in the
   // settings page and are refused by some applet fields. The stream checks the query token in constant time.
   const ws = base.replace(/^http/, 'ws');
-  return { status: u('status'), dialWhom: u('dial-whom'), passthru: u('passthru'), ariaStream: `${ws}/api/telephony/exotel/stream/${encodeURIComponent(token)}?sample-rate=16000` };
+  return { status: u('status'), gather: u('gather'), dialWhom: u('dial-whom'), passthru: u('passthru'), ariaStream: `${ws}/api/telephony/exotel/stream/${encodeURIComponent(token)}?sample-rate=16000` };
 }
 
 /**

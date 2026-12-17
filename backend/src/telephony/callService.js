@@ -22,6 +22,8 @@ import { logger } from '../utils/logger.js';
 import { withLock } from '../utils/keyedLock.js';
 import * as hub from './hub.js';
 import * as exotel from './exotel/service.js';
+import { backupFor, onLeave } from '../services/leaveService.js';
+import { menuCandidates, menuPerson, resolveMenuKey } from '../services/callMenuService.js';
 
 const live = new Map();        // callId -> live call state
 const handsets = new Map();    // customer socketId -> { phone, anyNumber, callId }
@@ -57,7 +59,7 @@ export async function setStatus(userId, status) {
 
 /** An agent can be offered a call: active, marked available, softphone open, not already on a call. */
 async function routable(u) {
-  return Boolean(u && u.is_active && u.agent_status === 'available' && hub.isConnected(u.id) && !(await agentOnLiveCall(u.id)));
+  return Boolean(u && u.is_active && u.agent_status === 'available' && !onLeave(u) && hub.isConnected(u.id) && !(await agentOnLiveCall(u.id)));
 }
 
 async function requireSimulator() {
@@ -140,18 +142,25 @@ async function availablePool(branchId) {
   return ok.sort((a, b) => (lastOffered.get(a.id) || 0) - (lastOffered.get(b.id) || 0)).map(u => u.id);
 }
 
-export async function customerDial(socketId, { extension } = {}) {
+export async function customerDial(socketId, { extension, menuKey } = {}) {
   const db = getDb();
   const handset = handsets.get(socketId);
   if (!handset?.phone) throw httpError(400, 'Set this phone\'s number first');
   if (handset.callId) throw httpError(409, 'This phone is already on a call');
   const cfg = (await requireSimulator());
 
-  const ext = String(extension || '').replace(/\D/g, '').slice(0, 6);
+  // A single digit pressed at the call menu ("Press 1 for Sakas"); otherwise an extension as before.
+  const menuOption = menuKey !== undefined && menuKey !== null && menuKey !== '' ? (await resolveMenuKey(menuKey)) : null;
+  const ext = menuOption ? '' : String(extension || '').replace(/\D/g, '').slice(0, 6);
   const target = ext ? (await db.prepare('SELECT * FROM users WHERE extension = ? AND is_active = 1').get(ext)) : null;
+  const menuUser = (await menuPerson(menuOption));
+  const anchor = target || menuUser;
+  const latestLead = () => db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(handset.phone);
   const lead = target
     ? (await db.prepare('SELECT * FROM leads WHERE branch_id = ? AND phone = ?').get(target.branch_id, handset.phone))
-    : (await db.prepare('SELECT * FROM leads WHERE phone = ? ORDER BY updated_at DESC LIMIT 1').get(handset.phone));
+    : menuUser
+      ? ((await db.prepare('SELECT * FROM leads WHERE branch_id = ? AND phone = ?').get(menuUser.branch_id, handset.phone)) || (await latestLead()))
+      : (await latestLead());
 
   const notices = [];
   const queue = [];
@@ -159,20 +168,30 @@ export async function customerDial(socketId, { extension } = {}) {
   if (target) {
     if ((await routable(target))) queue.push(target.id);
     else notices.push(`Extension ${ext} is not available right now.`);
-  } else if (lead?.assigned_to && (await routable((await userRow(lead.assigned_to))))) {
-    queue.push(lead.assigned_to);
+  } else {
+    if (menuOption) {
+      for (const id of (await menuCandidates(menuOption))) if (!queue.includes(id) && (await routable((await userRow(id))))) queue.push(id);
+      if (!queue.length) notices.push(menuUser ? `${menuOption.label} is not available right now.` : `Nobody in ${menuOption.label} is available right now.`);
+    }
+    if (lead?.assigned_to) {
+      // The customer's own person first (after the person they asked for). On leave: their backup covers, with the brief.
+      const owner = (await userRow(lead.assigned_to));
+      if ((await routable(owner))) { if (!queue.includes(owner.id)) queue.push(owner.id); }
+      else if (onLeave(owner)) { const backup = (await backupFor(owner)); if (backup && !queue.includes(backup.id) && (await routable(backup))) queue.push(backup.id); }
+    }
   }
-  const branchId = target?.branch_id || lead?.branch_id || null;
+  const branchId = anchor?.branch_id || lead?.branch_id || null;
   for (const id of (await availablePool(branchId))) if (!queue.includes(id)) queue.push(id);
 
   const id = newId();
-  (await db.prepare(`INSERT INTO calls (id, direction, mode, provider, central_number_used, customer_phone, lead_id, branch_id, dialed_extension, status, started_at)
-    VALUES (?, 'inbound', 'human', 'simulator', ?, ?, ?, ?, ?, 'ringing', ?)`).run(id, cfg.incomingNumber, handset.phone, lead?.id || null, branchId, ext || null, nowIso()));
+  (await db.prepare(`INSERT INTO calls (id, direction, mode, provider, central_number_used, customer_phone, lead_id, branch_id, dialed_extension, menu_key, menu_label, status, started_at)
+    VALUES (?, 'inbound', 'human', 'simulator', ?, ?, ?, ?, ?, ?, ?, 'ringing', ?)`).run(id, cfg.incomingNumber, handset.phone, lead?.id || null, branchId, ext || null,
+    menuOption?.key || null, menuOption?.label || null, nowIso()));
   handset.callId = id;
   const state = {
     id, direction: 'inbound', phase: 'ringing', queue, tried: [], agentId: null, customerSocketId: socketId,
     leadId: lead?.id || null, branchId, customerPhone: handset.phone, startedAt: Date.now(),
-    intendedAgentId: target?.id || lead?.assigned_to || null,
+    intendedAgentId: target?.id || menuUser?.id || lead?.assigned_to || null,
   };
   live.set(id, state);
   if (notices.length) hub.toCustomer(socketId, 'call:status', { callId: id, message: `${notices.join(' ')} Connecting you to the next available person…` });

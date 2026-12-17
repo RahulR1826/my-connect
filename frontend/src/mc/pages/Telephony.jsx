@@ -127,6 +127,8 @@ export default function Telephony() {
         </div>
       </div>
 
+      <div className="mc-section"><CallMenu directory={directory.data?.directory} /></div>
+
       <div className="mc-section">
         <Panel title="Extension directory" description="Calls to the incoming line reach these extensions." flush>
           {!directory.data ? <Loading /> : (
@@ -157,6 +159,7 @@ function ExotelStatus({ config }) {
   const urls = ex.webhookUrls;
   const rows = urls ? [
     ['Status callback (sent with every outbound call automatically)', urls.status],
+    ...(urls.gather ? [['Gather applet at the start of the inbound flow, dynamic URL: plays the call menu from Telephony → Call menu ("Press 1 for …")', urls.gather]] : []),
     ['Connect applet, dynamic "dial whom" URL (inbound flow)', urls.dialWhom],
     ['Passthru applet after Connect (inbound flow). Answers 200 normally and 302 when ARIA takes the call', urls.passthru],
     ...(urls.ariaStream ? [['Voicebot (AgentStream) applet on the Passthru 302 branch: ARIA answers missed calls', urls.ariaStream]] : []),
@@ -271,6 +274,96 @@ function AriaOverflow() {
         </dl>
         <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>Order: the dialled extension, the caller's lead owner, then available employees in the branch. ARIA only answers after all of them. Unclear calls and callers who hang up still get a call-back follow-up. Times are {s.timezone}.</p>
       </div>
+    </Panel>
+  );
+}
+
+const MENU_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const greetingText = options => (options.length
+  ? `Welcome to MY CONNECT. ${options.map(o => `Press ${o.key} for ${o.label}.`).join(' ')} Or stay on the line and we will connect you.`
+  : 'Welcome to MY CONNECT. Please stay on the line and we will connect you.');
+
+/** "Press 1 for Sakas, press 2 for Sales": what each key on the incoming line connects to. */
+function CallMenu({ directory }) {
+  const toast = useToast();
+  const menu = useLoad(() => telephony.callMenu(), []);
+  const depts = useLoad(() => org.departments({}), []);
+  const [form, setForm] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    if (menu.data) setForm({ enabled: menu.data.menu.enabled, options: menu.data.menu.options.map(o => ({ key: o.key, label: o.label, target: o.userId ? `u:${o.userId}` : `d:${o.departmentId}` })) });
+  }, [menu.data]);
+
+  if (!form) return <Panel title="Call menu">{menu.error ? <ErrorNote error={menu.error} onRetry={menu.reload} /> : <Loading />}</Panel>;
+  const people = (directory || []).filter(d => ['employee', 'team_leader', 'branch_admin'].includes(d.role));
+  const departments = depts.data?.departments || [];
+  const nameOf = target => {
+    const [kind, id] = String(target || '').split(':');
+    if (kind === 'u') return people.find(p => p.id === id)?.name.split(' ')[0] || '';
+    if (kind === 'd') return departments.find(d => d.id === id)?.name || '';
+    return '';
+  };
+  const shown = form.options.filter(o => o.target).map(o => ({ key: o.key, label: o.label.trim() || nameOf(o.target) }));
+  const setOpt = (i, patch) => setForm(f => ({ ...f, options: f.options.map((o, j) => (j === i ? { ...o, ...patch } : o)) }));
+  const freeKey = () => MENU_KEYS.find(k => !form.options.some(o => o.key === k));
+  const add = () => { const key = freeKey(); if (key) setForm(f => ({ ...f, options: [...f.options, { key, label: '', target: '' }] })); };
+
+  const save = async e => {
+    e.preventDefault();
+    setSaving(true); setErr('');
+    try {
+      const options = form.options.map(o => {
+        if (!o.target) throw new Error(`Key ${o.key}: choose who it connects to`);
+        const [kind, id] = o.target.split(':');
+        return { key: o.key, label: o.label.trim() || undefined, ...(kind === 'u' ? { userId: id } : { departmentId: id }) };
+      });
+      const r = await telephony.saveCallMenu({ enabled: form.enabled, options });
+      menu.setData({ menu: r.menu });
+      toast(r.menu.enabled ? 'Call menu saved and on' : 'Call menu saved (off)');
+    } catch (e2) { setErr(errorMessage(e2)); }
+    finally { setSaving(false); }
+  };
+
+  return (
+    <Panel title="Call menu" description="What a caller hears on the incoming number before they are connected. Each key rings that person, or the free person in that department who has waited longest. If they can't pick up, the call goes on as usual: the customer's own person, anyone free in the branch, then ARIA. Callers who press nothing are connected as usual, and four-digit extensions still work.">
+      <form onSubmit={save} className="mc-stack">
+        <ErrorNote error={err} />
+        <label className="mc-row" style={{ gap: 8, fontSize: 14 }}>
+          <input type="checkbox" checked={form.enabled} onChange={e => setForm({ ...form, enabled: e.target.checked })} />
+          Play the call menu to callers
+        </label>
+        {form.options.length === 0 && <p className="mc-muted" style={{ margin: 0, fontSize: 13.5 }}>No options yet. Add one, for example "Press 1 for Sakas".</p>}
+        {form.options.map((o, i) => (
+          <div key={i} className="mc-menu-row">
+            <Field label="Key">
+              <select className="mc-select" value={o.key} onChange={e => setOpt(i, { key: e.target.value })} aria-label={`Key for option ${i + 1}`}>
+                {MENU_KEYS.filter(k => k === o.key || !form.options.some(x => x.key === k)).map(k => <option key={k} value={k}>{k}</option>)}
+              </select>
+            </Field>
+            <Field label="Connects to">
+              <select className="mc-select" required value={o.target} onChange={e => setOpt(i, { target: e.target.value })}>
+                <option value="">Choose a person or department</option>
+                <optgroup label="People">{people.map(p => <option key={p.id} value={`u:${p.id}`}>{p.name} (ext {p.extension}{p.branchName ? `, ${p.branchName}` : ''})</option>)}</optgroup>
+                {departments.length > 0 && <optgroup label="Departments">{departments.map(d => <option key={d.id} value={`d:${d.id}`}>{d.name}{d.branchName ? ` (${d.branchName})` : ''}</option>)}</optgroup>}
+              </select>
+            </Field>
+            <Field label="Caller hears">
+              <input className="mc-input" maxLength={40} value={o.label} placeholder={nameOf(o.target) || 'Name'} onChange={e => setOpt(i, { label: e.target.value })} />
+            </Field>
+            <Button onClick={() => setForm(f => ({ ...f, options: f.options.filter((_, j) => j !== i) }))} aria-label={`Remove key ${o.key}`}>Remove</Button>
+          </div>
+        ))}
+        <div className="mc-row" style={{ justifyContent: 'space-between' }}>
+          <Button onClick={add} disabled={!freeKey()}>Add option</Button>
+          <Button type="submit" variant="primary" loading={saving}>Save call menu</Button>
+        </div>
+        <div className="mc-menu-greeting">
+          <b>Callers hear</b>
+          <p>{greetingText([...shown].sort((a, b) => a.key.localeCompare(b.key)))}</p>
+          <small>On the customer phone simulator this is read out and shown with buttons. On Exotel, paste this text into the greeting of the IVR (Gather) step before the Connect step in your call flow, with up to 1 digit; Exotel passes the key to MY CONNECT.</small>
+        </div>
+      </form>
     </Panel>
   );
 }
