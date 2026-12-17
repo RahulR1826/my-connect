@@ -11,7 +11,6 @@ export const auth = {
   me: () => data(api.get('/auth/me')),
   login: (email, password) => data(api.post('/auth/login', { email, password })),
   logout: () => data(api.post('/auth/logout')),
-  demoAccounts: () => data(api.get('/auth/demo-accounts')),
   switchboard: () => data(api.get('/auth/switchboard')),
   setAgentStatus: status => data(api.put('/auth/me/agent-status', { status })),
   changePassword: body => data(api.post('/auth/password', body)),

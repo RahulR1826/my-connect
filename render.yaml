@@ -29,7 +29,11 @@ services:
         sync: false
       - key: S3_ENDPOINT
         sync: false
+      # No shared demo accounts on the public site: only the team signs in. The sample organisation is still
+      # created on an empty database; change its passwords with backend/scripts/set-password.js.
       - key: DEMO_MODE
+        value: "false"
+      - key: SEED_SAMPLE_DATA
         value: "true"
       - key: LLM_PROVIDER
         value: groq
@@ -67,6 +71,11 @@ services:
         sync: false
       - key: EXOTEL_API_TOKEN
         sync: false
+      # The two ExoPhones (+91...): default central numbers on a new database.
+      - key: EXOTEL_INCOMING_NUMBER
+        sync: false
+      - key: EXOTEL_OUTGOING_NUMBER
+        sync: false
       - key: EXOTEL_SUBDOMAIN
         value: api.exotel.com
       - key: EXOTEL_WEBHOOK_TOKEN
@@ -76,7 +85,7 @@ services:
       - key: EXOTEL_DIAL_WHOM_FORMAT
         value: json
       - key: DEMO_ALLOW_TELEPHONY_CHANGES
-        value: "true"
+        value: "false"
       - key: ELEVEN_VOICE_ID
         sync: false
 

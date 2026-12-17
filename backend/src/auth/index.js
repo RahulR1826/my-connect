@@ -5,7 +5,10 @@ import { getDb, nowIso } from '../db/index.js';
 import { buildScope } from './scope.js';
 
 export const SESSION_COOKIE = 'myconnect_session';
+// A session lasts at most 7 days, and ends sooner after SESSION_IDLE_HOURS (default 24) without any request.
 const TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const idleMs = () => Math.min(TTL_MS, Math.max(1, Number(process.env.SESSION_IDLE_HOURS) || 24) * 60 * 60 * 1000);
+const REFRESH_EVERY_MS = 5 * 60 * 1000; // extend the idle window at most once every 5 minutes per session
 const hashToken = token => createHash('sha256').update(token).digest('hex');
 
 export function publicUser(row) {
@@ -22,11 +25,12 @@ export function publicUser(row) {
 export async function createSession(userId) {
   const token = randomBytes(32).toString('hex');
   const db = getDb();
-  (await db.prepare('INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), userId, Date.now() + TTL_MS));
+  const expiresAt = Date.now() + idleMs();
+  (await db.prepare('INSERT INTO auth_sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)').run(hashToken(token), userId, expiresAt));
   (await db.prepare('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), userId));
   // Opportunistic cleanup of expired sessions.
   (await db.prepare('DELETE FROM auth_sessions WHERE expires_at < ?').run(Date.now()));
-  return { token, expiresAt: Date.now() + TTL_MS };
+  return { token, expiresAt };
 }
 
 export async function destroySession(token) {
@@ -51,8 +55,15 @@ export function tokenFromCookieHeader(cookieHeader = '') {
 /** Resolve a raw token to an active user, or null. Used by HTTP and WebSocket auth. */
 export async function userFromToken(token) {
   if (!token || token.length > 200) return null;
-  const row = (await getDb().prepare(`SELECT u.* FROM auth_sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1`).get(hashToken(token), Date.now()));
+  const hashed = hashToken(token), now = Date.now();
+  const row = (await getDb().prepare(`SELECT u.*, s.expires_at AS s_expires_at, s.created_at AS s_created_at FROM auth_sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > ? AND u.is_active = 1`).get(hashed, now));
+  if (!row) return null;
+  // Sliding idle window, never past 7 days from sign-in.
+  const next = Math.min(now + idleMs(), (Date.parse(row.s_created_at) || now) + TTL_MS);
+  if (next - Number(row.s_expires_at) >= REFRESH_EVERY_MS) {
+    (await getDb().prepare('UPDATE auth_sessions SET expires_at = ? WHERE token_hash = ?').run(next, hashed));
+  }
   return publicUser(row);
 }
 

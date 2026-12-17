@@ -5,7 +5,7 @@ import { PROVIDER_LABEL, dateTime, phone } from '../format';
 import { Button, ErrorNote, Ext, Field, Loading, PageHeader, Panel, RoleTag, Signal, useLoad, useToast } from '../ui';
 
 const PROVIDER_NOTE = {
-  simulator: 'Simulation. Two browsers talk to each other; no phone network, no bill. For demos and training.',
+  simulator: 'Simulation. Two browsers talk to each other; no phone network, no bill. For training and testing.',
   exotel: 'Live calls over the Indian phone network. Needs a KYC-verified Exotel account and two ExoPhones.',
   twilio: 'Not implemented in this build.',
   plivo: 'Not implemented in this build.',
@@ -35,7 +35,7 @@ export default function Telephony() {
   if (!data || !form) return <Loading />;
   const { config, providerFields, implementedProviders = Object.keys(providerFields), capabilities = {}, exotelSubdomains = [] } = data;
 
-  const changeProvider = p => setForm(f => ({ ...f, provider: p, credentials: p === config.provider ? { ...config.credentials } : Object.fromEntries(providerFields[p].map(k => [k, ''])) }));
+  const changeProvider = p => setForm(f => ({ ...f, provider: p, credentials: p === config.provider ? { ...config.credentials } : Object.fromEntries(providerFields[p].map(k => [k, (p === 'exotel' && config.exotel?.credentials?.[k]) || ''])) }));
 
   const save = async e => {
     e.preventDefault();
@@ -86,7 +86,7 @@ export default function Telephony() {
               <p className="mc-dock-warn" style={{ margin: 0 }}>The server has no TELEPHONY_ENCRYPTION_KEY, so it cannot store secrets. Set it on the server, or set the EXOTEL_* environment variables instead.</p>
             )}
             {form.provider === 'exotel' && config.exotel?.source === 'environment' && (
-              <p className="mc-muted" style={{ margin: 0, fontSize: 13 }}>Exotel details currently come from the server's EXOTEL_* environment variables. Values typed here take priority.</p>
+              <p className="mc-muted" style={{ margin: 0, fontSize: 13 }}>Your Exotel account is already set on the server, so there is nothing to type. A full set typed here takes priority.</p>
             )}
             <div className="mc-grid-2">
               <Field label="Incoming number"><input className="mc-input" required value={form.incomingNumber} onChange={e => setForm({ ...form, incomingNumber: e.target.value })} /></Field>

@@ -6,14 +6,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getDb, newId, tx } from './index.js';
 import { putRecording, recordingSize } from '../storage/recordings.js';
-import { DEMO_DOMAIN, demoModeEnabled } from './seed.js';
+import { DEMO_DOMAIN, sampleDataEnabled } from './seed.js';
 import { logger } from '../utils/logger.js';
 
 const SOURCE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../seed/demo-calls');
 const PREFIX = 'demo-';
 
 export async function seedDemoRecordings() {
-  if (!demoModeEnabled() || process.env.DEMO_RECORDINGS === 'false') return 0;
+  if (!sampleDataEnabled() || process.env.DEMO_RECORDINGS === 'false') return 0;
   const reviewsFile = path.join(SOURCE, 'reviews.json');
   if (!existsSync(reviewsFile)) return 0;
   const db = getDb();

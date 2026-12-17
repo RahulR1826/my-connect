@@ -67,7 +67,7 @@ async function streamUrl(sessionId) {
   const base = publicBaseUrl().replace(/^http/, 'ws');
   const token = (await exotelWebhookToken({ create: true }));
   // Token in the query string (checked in constant time). Basic auth is still accepted if a flow was set up with it.
-  return `${base}${STREAM_PATH}?sample-rate=${SAMPLE_RATE}&s=${sessionId}&t=${encodeURIComponent(token)}`;
+  return `${base}${STREAM_PATH}/${encodeURIComponent(token)}?sample-rate=${SAMPLE_RATE}&s=${sessionId}`;
 }
 
 /** Ask Exotel to ring the customer and stream the call to ARIA. Called from phoneCallService for the exotel transport. */
@@ -305,8 +305,13 @@ export async function streamAuthorized(req) {
     const pass = Buffer.from(basic[1], 'base64').toString('utf8').split(':').slice(1).join(':');
     if ((await tokenOk(pass)) || (await tokenOk(decodeURIComponent(pass)))) return true;
   }
+  // Exotel's Voicebot applet may move query parameters out of the URL, so the token can also be the last path segment:
+  // wss://host/api/telephony/exotel/stream/<token>
+  const inPath = url.pathname.startsWith(STREAM_PATH + '/') ? decodeURIComponent(url.pathname.slice(STREAM_PATH.length + 1).split('/')[0]) : null;
+  if (inPath && (await tokenOk(inPath))) return true;
   return tokenOk(url.searchParams.get('t'));
 }
+const maskStreamUrl = u => String(u || '').replace(/([?&]t=|\/stream\/)[^&/?]+/g, '$1…').slice(0, 300);
 
 export function attachAriaStream(httpServer, opts = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -314,7 +319,7 @@ export function attachAriaStream(httpServer, opts = {}) {
     if (!req.url?.startsWith(STREAM_PATH)) return; // Socket.IO handles its own path
     let authorized = false;
     try { authorized = await streamAuthorized(req); } catch (e) { logger.error(`ARIA stream auth failed: ${e.message}`); }
-    if (!authorized) { logger.warn('ARIA stream refused: bad token'); socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
+    if (!authorized) { logger.warn(`ARIA stream refused: bad token (url ${maskStreamUrl(req.url)}, basic auth ${/^Basic\s/i.test(req.headers.authorization || '') ? 'yes' : 'no'})`); socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, head, ws => {
       const session = new AriaStream(ws, opts);
       ws.on('message', d => { session.onMessage(d).catch(e => logger.error(`ARIA stream: ${e.message}`)); });

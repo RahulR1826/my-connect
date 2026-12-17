@@ -4,7 +4,7 @@ import {
   createSession, destroySession, destroyUserSessions, publicUser, requireAuth,
   setSessionCookie, tokenFromRequest,
 } from '../auth/index.js';
-import { hashPassword, validatePassword, verifyPassword } from '../auth/passwords.js';
+import { hashPassword, passwordProblem, verifyPassword } from '../auth/passwords.js';
 import { audit } from '../services/auditService.js';
 import { forgetSessionDevices, registerDevice, unregisterDevice } from '../services/pushService.js';
 import { presence } from '../telephony/hub.js';
@@ -90,7 +90,8 @@ router.put('/me/agent-status', requireAuth, handle(async (req, res) => {
 router.post('/password', requireAuth, handle(async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
   assertNotDemoAccount(req.user.email, 'Changing the password');
-  if (!validatePassword(newPassword)) throw httpError(400, 'The new password must be 8–128 characters.');
+  const problem = passwordProblem(newPassword);
+  if (problem) throw httpError(400, problem.replace(/^The password/, 'The new password'));
   const row = (await getDb().prepare('SELECT * FROM users WHERE id = ?').get(req.user.id));
   if (!(await verifyPassword(currentPassword, row.salt, row.password_hash))) throw httpError(400, 'Your current password is incorrect.');
   const { salt, hash } = await hashPassword(newPassword);

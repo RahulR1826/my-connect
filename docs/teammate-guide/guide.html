@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>MY CONNECT: teammate guide</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=Schibsted+Grotesk:wght@600;700;800&display=block">
+<style>
+@page{size:A4;margin:17mm 17mm 18mm}
+*{box-sizing:border-box}
+:root{--ink:#121a33;--mid:#4c5675;--line:#d9deec;--ind:#3949d6;--wash:#f1f3fb;--amb:#a86500;--ok:#0b7a53;--red:#b3261e}
+html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font:10.2pt/1.5 'IBM Plex Sans',sans-serif;color:var(--ink)}
+h1,h2,h3{font-family:'Schibsted Grotesk',sans-serif;line-height:1.18;margin:0;break-after:avoid;text-wrap:balance}
+h1{font-size:23pt;font-weight:800;letter-spacing:-.015em;margin-bottom:5mm}
+h2{font-size:13.5pt;font-weight:700;margin:7mm 0 2.2mm}
+h3{font-size:10.8pt;font-weight:700;margin:4.5mm 0 1mm}
+section{break-before:page}
+section.flow{break-before:auto;margin-top:9mm}
+#s8 td{padding-top:1.35mm;padding-bottom:1.35mm}#s8 h2{margin-top:5mm}#s5 h2{margin-top:4.5mm}#s5 .two img{height:44mm;object-fit:cover;object-position:right bottom}#s5 .two figure+figure img{object-position:top}
+p{margin:0 0 2.6mm;orphans:3;widows:3}ul,ol{margin:0 0 3mm;padding-left:5.2mm}li{margin-bottom:1.1mm;break-inside:avoid}li::marker{color:var(--ind);font-weight:600}
+.lead{font-size:12pt;line-height:1.5;color:var(--mid);margin-bottom:4mm}
+table{width:100%;border-collapse:collapse;margin:2mm 0 4mm;font-size:9.2pt;line-height:1.42}
+th{font-weight:600;text-align:left;color:var(--mid);border-bottom:1.2pt solid var(--ink);padding:1.4mm 2.5mm 1.4mm 0;vertical-align:bottom}
+td{border-bottom:.6pt solid var(--line);padding:1.7mm 2.5mm 1.7mm 0;vertical-align:top}tr{break-inside:avoid}thead{display:table-header-group}
+td:first-child{font-weight:600}td:last-child,th:last-child{padding-right:0}
+figure{margin:3mm 0 4.5mm;break-inside:avoid}figure img{width:100%;display:block;border:.6pt solid var(--line);border-radius:2mm}
+figcaption{font-size:8.6pt;color:var(--mid);margin-top:1.4mm}
+.crop img{height:var(--h,66mm);object-fit:cover;object-position:top}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:5mm}.two figure{margin:2mm 0 4mm}
+.note{background:var(--wash);border-radius:2mm;padding:3.2mm 4.2mm;margin:3mm 0 4mm;break-inside:avoid}.note p:last-child,.note ul:last-child{margin-bottom:0}
+.warn{background:#fff5e2}.warn b:first-child{color:var(--amb)}
+.ok{color:var(--ok);font-weight:600}.part{color:var(--amb);font-weight:600}.no{color:var(--red);font-weight:600}
+.say{font-family:'Schibsted Grotesk';font-size:12.6pt;line-height:1.5;font-weight:600;background:var(--ind);color:#fff;border-radius:2mm;padding:5.5mm 6mm;margin:0 0 5mm;break-inside:avoid}
+.say p:last-child{margin:0}
+.qa{break-inside:avoid;margin-bottom:3.8mm}.qa b{display:block;font-family:'Schibsted Grotesk';font-size:10.8pt;margin-bottom:.6mm}.qa p{margin:0}
+.phones{display:grid;grid-template-columns:repeat(4,1fr);gap:4mm}.phones figure{margin:2mm 0 3mm}.phones img{border-radius:3mm;height:56mm;object-fit:cover;object-position:top}
+.cover{height:258mm;display:flex;flex-direction:column;break-before:auto}
+.cover .brand{display:flex;align-items:center;gap:4mm;font:800 17pt 'Schibsted Grotesk'}
+.cover h1{font-size:41pt;line-height:1.04;margin:30mm 0 6mm;max-width:165mm}
+.cover .lead{max-width:140mm;font-size:13pt}
+.cover img{width:100%;border:.6pt solid var(--line);border-radius:2.5mm;margin-top:6mm}
+.cover .foot{margin-top:auto;display:flex;justify-content:space-between;font-size:9.4pt;color:var(--mid)}
+.toc{list-style:none;padding:0;margin:0}.toc a{display:flex;align-items:baseline;gap:3mm;color:inherit;text-decoration:none;padding:1.75mm 0;border-bottom:.6pt solid var(--line)}
+.toc .n{font-weight:600;color:var(--ind);width:7mm}.toc .t{font-weight:600}.toc .d{color:var(--mid);font-size:9pt;flex:1}.toc .p{font-variant-numeric:tabular-nums}
+a{color:var(--ind)}
+svg text{font-family:'IBM Plex Sans',sans-serif}svg .b{font-weight:600}
+</style></head><body>
+
+<section class="cover">
+<div class="brand"><svg width="44" height="44" viewBox="0 0 512 512"><rect width="512" height="512" rx="128" fill="#3949D6"/><g transform="translate(102.4 409.6) scale(.6 -.6)"><path fill="#fff" id="glyph" d="GLYPH_D"/></g></svg>MY CONNECT</div>
+<h1>Everything you need to present our project</h1>
+<p class="lead">A guide for Team ATMEN: the problem OK BOZ set, what we built, how it works, what is extra, what comes next, and the questions judges are likely to ask.</p>
+<img src="img/dash_super.jpg" alt="Super Admin dashboard">
+<div class="foot"><span>Innovex CS-03, sponsored by OK BOZ</span><span>14 December 2026</span></div>
+</section>
+
+<section><h1>What is inside</h1>
+<ul class="toc">TOC_ROWS</ul>
+<div class="note" style="margin-top:8mm"><p><b>Short on time?</b> Read sections 1, 5, 7, 12 and 15. They cover the pitch, how a call works, our AI features, what is truly live, and the likely questions.</p></div>
+<h2>Links and demo logins</h2>
+<table><tbody>
+<tr><td style="width:35mm">Live site</td><td><a href="https://myconnect-cnvl.onrender.com">myconnect-cnvl.onrender.com</a>. It runs on a free server that sleeps, so the first load can take about a minute.</td></tr>
+<tr><td>Customer phone</td><td><a href="https://myconnect-cnvl.onrender.com/phone">myconnect-cnvl.onrender.com/phone</a> acts as the customer's handset.</td></tr>
+<tr><td>Code</td><td><a href="https://github.com/RahulR1826/my-connect">github.com/RahulR1826/my-connect</a></td></tr>
+<tr><td>Sign-in accounts</td><td>No public demo logins: only the team signs in, with the password set by the team leader (never Demo@1234). Super Admin: Arvind Kumar (ext 1001). Branch Admin, Chennai: Lakshmi Narayanan (1002). Team Leader: Meena Krishnan (1005). Employee: Priya Raman (1009).</td></tr>
+</tbody></table></section>
+
+<section id="s1" data-d="The one-minute version to learn by heart"><h1>The pitch</h1>
+<div class="say"><p>A company with many branches usually has a phone number, a spreadsheet and a recording folder in each one. Head office cannot see which calls were missed or which leads went cold.</p>
+<p>MY CONNECT puts the whole company on two central numbers: one for incoming calls, one for outgoing. Every employee gets their own extension. Every answered call is recorded, and every result is saved to one CRM, because the next outgoing call is blocked until it is.</p>
+<p>On top of that we added AI that reviews calls, coaches staff, and can call leads or pick up when nobody is free.</p></div>
+<h2>Five facts everyone should know</h2>
+<ol>
+<li><b>One provider account and two numbers</b> serve all branches. Only the Super Admin can change them.</li>
+<li><b>Four roles</b>: Super Admin, Branch Admin, Team Leader and Employee. Each sees only what they should.</li>
+<li><b>The outcome form cannot be skipped.</b> It opens by itself after a call, and the server refuses the employee's next outgoing call until it is saved.</li>
+<li><b>Employees never hear or see recordings.</b> Only a Super Admin, or a Branch Admin for their own branch, can play them. Every play is logged.</li>
+<li><b>Real calls have worked.</b> We verified outgoing calls on an Exotel trial account on 8 December 2026 and an incoming call on 10 December 2026.</li>
+</ol>
+<h2>In numbers</h2>
+<table><tbody>
+<tr><td style="width:35mm">Demo company</td><td>3 branches (Chennai, Bengaluru, Coimbatore), 4 teams, 18 people, 90 leads</td></tr>
+<tr><td>Coverage</td><td>All 7 modules of the problem statement and all 10 business rules are addressed. Section 12 lists the parts that are not yet live.</td></tr>
+<tr><td>Data</td><td>One MySQL database, 26 main tables</td></tr>
+<tr><td>Tests</td><td>More than 160 back-end tests, 116 further API checks and 9 mobile app tests</td></tr>
+</tbody></table></section>
+
+<section id="s2" data-d="What OK BOZ asked for, in plain words"><h1>The problem statement</h1>
+<p class="lead">CS-03, “Enterprise Telecalling ERP &amp; CRM Platform”, is a company-sponsored problem from OK BOZ in the Full-Stack Development domain. OK BOZ also chose the product name, MY CONNECT.</p>
+<h2>The problem</h2>
+<p>Businesses with several branches manage employees, customer databases, lead assignment, calls, recordings and performance in separate systems. Traditional telecalling tools lack central control, a structured calling workflow, data kept per branch, and a built-in CRM.</p>
+<h2>What they want</h2>
+<p>One cloud platform that combines a phone system (Cloud PBX), a CRM and mobile calling. It has web panels for managers and Android/iOS apps. All branches share <b>one telephony provider account with two central numbers</b>.</p>
+<table><thead><tr><th style="width:43mm">Required module</th><th>Main points</th></tr></thead><tbody>
+<tr><td>A. Super Admin</td><td>Company dashboard, branches, employees and permissions, telephony account and numbers, extensions, all CRM records, recordings, combined reports</td></tr>
+<tr><td>B. Branch Admin</td><td>Branch staff and teams, automatic extensions, Excel/CSV lead import, assign, distribute and reassign leads, branch reports</td></tr>
+<tr><td>C. Team Leader</td><td>Team members and leads, calling activity, follow-ups, conversions, pending work</td></tr>
+<tr><td>D. Employee web and mobile</td><td>Own login, manual and assigned-lead calling, incoming alerts, automatic outcome form, follow-ups</td></tr>
+<tr><td>E. Cloud telephony</td><td>Exotel and/or Plivo, extension calling, recording, routing, transfers, live call status</td></tr>
+<tr><td>F. CRM</td><td>One customer database, imports, interaction history, follow-ups, status and conversion tracking</td></tr>
+<tr><td>G. Reports</td><td>By branch and employee, answered, missed and failed calls, duration, conversion; Excel, CSV and PDF export</td></tr>
+</tbody></table>
+<h2>What the judges expect to see</h2>
+<p>A working prototype, the architecture, the main workflows, and a short explanation of the technology, security and future scalability. The prototype should show role dashboards, branch and employee management, lead assignment, central calling, the employee calling screen, call history and outcomes, follow-ups, reports, and branch-level data isolation.</p></section>
+
+<section id="s3" data-d="What we built and who uses it"><h1>Our solution</h1>
+<p class="lead">One platform with three ways in: a web app for everyone, a Flutter app for staff on the move, and a browser “customer phone” so we can demo calls without a phone line.</p>
+<figure><img src="img/map.jpg" alt="3D map of India with three branches"><figcaption>The dashboard's branch map. Each call travels from the central lines to the branch that takes it.</figcaption></figure>
+<h2>Who sees what</h2>
+<table><thead><tr><th style="width:43mm">Can they…</th><th>Super Admin</th><th>Branch Admin</th><th>Team Leader</th><th>Employee</th></tr></thead><tbody>
+<tr><td>See data for</td><td>All branches</td><td>Own branch</td><td>Own team</td><td>Own leads and calls</td></tr>
+<tr><td>Change telephony or branches</td><td class="ok">Yes</td><td>No</td><td>No</td><td>No</td></tr>
+<tr><td>Add people</td><td class="ok">Yes</td><td class="ok">Own branch</td><td>No</td><td>No</td></tr>
+<tr><td>Import and distribute leads</td><td class="ok">Yes</td><td class="ok">Own branch</td><td>No</td><td>No</td></tr>
+<tr><td>Reassign leads</td><td class="ok">Yes</td><td class="ok">Own branch</td><td class="ok">Within team</td><td>No</td></tr>
+<tr><td>Play recordings</td><td class="ok">All</td><td class="ok">Own branch</td><td>No</td><td>No</td></tr>
+<tr><td>Reports and exports</td><td>All</td><td>Branch</td><td>Team</td><td>Own</td></tr>
+<tr><td>Audit log</td><td class="ok">Yes</td><td class="ok">Own branch</td><td>No</td><td>No</td></tr>
+<tr><td>AI campaigns</td><td class="ok">Yes</td><td>No</td><td>No</td><td>No</td></tr>
+</tbody></table></section>
+
+<section id="s4" data-d="Each required module and what we deliver"><h1>Features, module by module</h1>
+<h2>A. Super Admin</h2>
+<ul><li>Company dashboard with calls, answer rate, talk time, conversions, targets and a live branch map.</li><li>Create and manage branches, teams, people, roles and extensions.</li><li>Central telephony page: provider, the two numbers, connection test and webhook health.</li><li>All recordings, all reports, the audit log and the Compliance Centre.</li></ul>
+<h2>B. Branch Admin</h2>
+<ul><li>Adding an employee generates a unique extension automatically.</li><li>Excel or CSV import with a check first, so problem rows are shown before anything is saved.</li><li>Three ways to share out leads: in turn, to whoever has the fewest, or by workload.</li><li>Recordings, performance, reports and follow-ups for their branch only.</li></ul>
+<figure class="crop" style="--h:62mm"><img src="img/leads_branch.jpg" alt="Leads page for Chennai"><figcaption>A Branch Admin's leads page. Every lead shows its owner, extension, status and next follow-up.</figcaption></figure>
+<h2>C. Team Leader</h2>
+<ul><li>Live view of who is available, on a call or on a break.</li><li>Team leads, overdue follow-ups, conversions and performance against targets.</li><li>Quality scores for coaching, without access to the recordings.</li></ul>
+<h2>D. Employee</h2>
+<ul><li>Own dashboard, leads, calls and follow-ups.</li><li>Click a lead to call, or dial a number by hand.</li><li>Incoming call card showing who is calling.</li><li>Outcome form with notes and a follow-up, opened automatically after each call.</li></ul>
+<h3>The Flutter app</h3>
+<p>My day, Leads, Follow-ups and Calls, on the same server and the same rules as the web app. The login token is kept in the phone's secure storage. Transcripts and recordings are never shown on the phone.</p>
+<div class="phones"><figure><img src="img/m1.jpg" alt="My day"><figcaption>My day</figcaption></figure><figure><img src="img/m2.jpg" alt="Leads"><figcaption>Leads</figcaption></figure><figure><img src="img/m3.jpg" alt="Follow-ups"><figcaption>Follow-ups</figcaption></figure><figure><img src="img/m4.jpg" alt="Calls"><figcaption>Calls</figcaption></figure></div>
+<h2>E. Cloud telephony</h2>
+<ul><li><b>Exotel (real calls):</b> the employee's mobile rings first, then the customer, who sees only the central number. Exotel records the call and we download it.</li><li><b>Simulator (demo calls):</b> real two-way voice between two browsers, with no phone network and no cost. The app labels it clearly.</li><li>Incoming calls are routed by extension, lead owner, then the next free colleague.</li><li>A call can be transferred to another extension in simulator mode.</li></ul>
+<h2>F. CRM</h2>
+<ul><li>One customer database for all branches, with each branch seeing only its own records.</li><li>A single timeline per customer: calls, notes, outcomes, follow-ups and status changes.</li><li>Lead stages: New, Contacted, Interested, Follow-up, Converted, Lost, Do not call.</li><li>Ten call outcomes, such as Interested, Callback requested, Converted or No answer. Each one updates the lead's stage.</li></ul>
+<h2>G. Reports</h2>
+<p>Seven reports: agent performance, call log, call outcomes, lead pipeline, follow-ups, call quality and, for the Super Admin, branch comparison. Each exports to <b>Excel, CSV and PDF</b>, and every download is recorded in the audit log.</p>
+<figure class="crop" style="--h:46mm"><img src="img/reports.jpg" alt="Reports page"><figcaption>Agent performance, ready to export. All figures come from demo data.</figcaption></figure></section>
+
+<section id="s5" data-d="Step by step, incoming and outgoing"><h1>How a call works</h1>
+<p class="lead">This is the heart of the demo. If you can explain this page, you can explain the product.</p>
+<svg viewBox="0 16 700 126" width="100%" role="img" aria-label="Call flow from customer to CRM">
+<g fill="none" stroke="#3949d6" stroke-width="2"><path d="M118 60H146M264 60H292M410 60H438M556 60H584"/></g>
+<g fill="#3949d6"><path d="M146 55l8 5-8 5zM292 55l8 5-8 5zM438 55l8 5-8 5zM584 55l8 5-8 5z"/></g>
+<g fill="#f1f3fb"><rect x="8" y="22" width="110" height="76" rx="8"/><rect x="154" y="22" width="110" height="76" rx="8"/><rect x="300" y="22" width="110" height="76" rx="8"/><rect x="446" y="22" width="110" height="76" rx="8"/></g><rect x="592" y="22" width="100" height="76" rx="8" fill="#3949d6"/>
+<g font-size="13" text-anchor="middle" fill="#121a33"><text class="b" x="63" y="56">Customer</text><text x="63" y="75" font-size="11">calls central no.</text><text class="b" x="209" y="56">Routing</text><text x="209" y="75" font-size="11">finds the person</text><text class="b" x="355" y="56">Employee</text><text x="355" y="75" font-size="11">talks, recorded</text><text class="b" x="501" y="56">Outcome form</text><text x="501" y="75" font-size="11">cannot be skipped</text><g fill="#fff"><text class="b" x="642" y="56">CRM</text><text x="642" y="75" font-size="11">all saved</text></g></g>
+<path d="M209 98V128H300" fill="none" stroke="#a86500" stroke-width="1.6" stroke-dasharray="4 4"/><text x="308" y="132" font-size="11.5" fill="#a86500">Nobody free: ARIA if switched on, or a call-back task</text></svg>
+<h2>Incoming call</h2>
+<ol><li>The customer dials the one central incoming number.</li><li>MY CONNECT looks for the right person, in this order:
+<ul><li>the extension the customer typed;</li><li>the owner of that lead, if we know the caller;</li><li>the available colleague who has waited longest since their last call (round robin).</li></ul></li>
+<li>If nobody can take it, ARIA can answer when that option is on. Otherwise the call is logged as missed and a call-back task is created, so it is not forgotten.</li>
+<li>The employee answers and the recording starts by itself.</li></ol>
+<h2>Outgoing call</h2>
+<ol><li>The employee clicks Call on a lead.</li><li>The server checks the lead is theirs, the number is not on the Do Not Call list, and no earlier outcome is still owed.</li><li>The customer sees the central outgoing number, never a personal one.</li></ol>
+<h2>After every answered call</h2>
+<ol><li>The outcome form opens by itself. Reloading the page brings it back.</li><li>Saving updates the call, lead stage, timeline and follow-up <b>together</b>. It is all or nothing.</li><li>AI then transcribes, summarises and scores the recording in the background.</li></ol>
+<div class="two"><figure><img src="img/call_incoming.jpg" alt="Incoming call card"><figcaption>The incoming call card, bottom right.</figcaption></figure><figure><img src="img/disposition_filled.jpg" alt="Outcome form"><figcaption>The outcome form, filled in.</figcaption></figure></div></section>
+
+<section id="s6" data-d="How each mandatory rule is enforced"><h1>The ten business rules</h1>
+<p class="lead">OK BOZ marked these as essential. Our strongest point is that the server enforces them, not just the screen.</p>
+<table><thead><tr><th style="width:7mm">#</th><th style="width:60mm">Rule</th><th>How we enforce it</th></tr></thead><tbody>
+<tr><td>1</td><td>Only the Super Admin manages telephony</td><td>The server refuses everyone else.</td></tr>
+<tr><td>2</td><td>Only two central numbers</td><td>The database holds exactly one incoming and one outgoing number. Adding a third is refused.</td></tr>
+<tr><td>3</td><td>No separate numbers or accounts for branches</td><td>A branch has nowhere to store one. All calls use the central pair.</td></tr>
+<tr><td>4</td><td>Own login and unique extension per employee</td><td>Extensions are generated, and the database rejects duplicates.</td></tr>
+<tr><td>5</td><td>Eligible calls recorded automatically</td><td>Every answered call is recorded. There is no off switch.</td></tr>
+<tr><td>6</td><td>Employees cannot access recordings</td><td>Recording data is removed from what their screen receives. A direct attempt is refused and logged.</td></tr>
+<tr><td>7</td><td>Recordings only for authorised administrators</td><td>Super Admin for all branches, Branch Admin for their own. Every play is logged.</td></tr>
+<tr><td>8</td><td>Outcome form opens after the call ends</td><td>It opens by itself and cannot be closed. The next outgoing call is blocked until it is saved.</td></tr>
+<tr><td>9</td><td>Call details and follow-ups saved in the CRM</td><td>Call, lead, timeline and follow-up are saved in one transaction.</td></tr>
+<tr><td>10</td><td>Branch data isolated and secure</td><td>One filter is applied to every query. If it is unsure, it shows nothing. Another branch's record answers “not found”.</td></tr>
+</tbody></table>
+<div class="two"><figure><img src="img/audit.jpg" alt="Audit log"><figcaption>The audit log shows who did what, and when.</figcaption></figure><figure><img src="img/compliance.jpg" alt="Compliance Centre"><figcaption>The Compliance Centre shows the rules in force.</figcaption></figure></div>
+</section>
+
+<section id="s7" data-d="ARIA campaigns, call review, lead advice, compliance"><h1>What we added beyond the brief</h1>
+<p class="lead">None of these was in the problem statement. They are what makes our entry different, so give them real time in the presentation.</p>
+<h2>1. ARIA, the AI voice agent</h2>
+<p>ARIA holds a spoken phone conversation: she listens, works out a reply, and speaks it. She does two jobs.</p>
+<h3>AI campaigns (ARIA calls your leads)</h3>
+<ol><li>The Super Admin describes the business, the offer and the goal in plain words.</li><li>They choose leads from the CRM by branch and status, and preview the list first.</li><li>ARIA calls them one at a time.</li><li>Each result goes into the same CRM: outcome, summary and lead stage. An interested customer becomes an urgent follow-up for the lead's owner.</li></ol>
+<figure class="crop" style="--h:64mm"><img src="img/campaign_form.jpg" alt="AI campaign setup form"><figcaption>Setting up a campaign. The red button stops every ARIA call at once.</figcaption></figure>
+<p><b>Safety rules checked before every campaign call:</b> the stop-all switch, calling hours (9 am to 9 pm by default), the Do Not Call list, the daily limit, and whether the lead is still open. Only busy or unanswered numbers are retried, up to a set limit.</p>
+<h3>Overflow (ARIA answers when nobody can)</h3>
+<p>People always come first. ARIA takes an incoming call only after the extension, the lead owner and all free colleagues have been tried. She helps the caller and books a call-back.</p>
+<h3>Keeping ARIA honest</h3>
+<ul><li>She is blocked from claiming that something was sent or booked when it was not.</li><li>If she does not know an answer, the question goes to an inbox. Once an admin approves an answer, she can use it in later calls.</li><li>“Don't call me again” is obeyed and added to the Do Not Call list, even if the AI model is down.</li></ul>
+<h2>2. AI call review and quality score</h2>
+<p>Each recording is turned into text, summarised, and checked on seven points. The AI judges each check, but <b>our code calculates the score</b> from fixed weights. A compliance failure caps the score at 40. A supervisor can correct any result.</p>
+<table><thead><tr><th>Check</th><th style="width:20mm">Points</th><th>Check</th><th style="width:20mm">Points</th></tr></thead><tbody>
+<tr><td>Greeting and introduction</td><td>10</td><td><b>Agreed a next step</b></td><td>20</td></tr>
+<tr><td>Understood the need</td><td>20</td><td><b>Closed politely</b></td><td>5</td></tr>
+<tr><td>Explained clearly</td><td>20</td><td><b>No false promises or pressure</b></td><td>10</td></tr>
+<tr><td>Handled objections</td><td>15</td><td><b>Total</b></td><td><b>100</b></td></tr></tbody></table>
+<figure class="crop" style="--h:40mm"><img style="object-position:0 72%" src="img/quality.jpg" alt="Call quality page"><figcaption>Call quality shows which skill the team should work on and who needs coaching.</figcaption></figure>
+<h2>3. Wrap-up copilot</h2>
+<p>When the review is ready, the outcome form suggests an outcome, a next step and a follow-up time, with quotes from the call as evidence. The employee decides. Nothing is saved until they save it.</p>
+<h2>4. Smart lead suggestions</h2>
+<p>Every open lead gets a suggested priority and next action, with the reasons and points shown. For example, “customer asked for a call back” adds 25 points. These are clear rules, not a trained model, and we do not claim they predict a sale.</p>
+<h2>5. Workload-aware lead sharing</h2>
+<p>New leads can be shared out by looking at each person's open leads, hot leads and overdue follow-ups, with a preview before anything changes.</p>
+<h2>6. Compliance Centre</h2>
+<ul><li>One Do Not Call list, checked on the server before every outgoing call, whether a person or ARIA is calling.</li><li>Consent records, an optional recording notice, and settings for how long recordings are kept.</li><li>Alerts for unusual activity, such as many failed sign-ins or many recordings played in an hour.</li></ul>
+<h2>7. Extras that help the demo</h2>
+<p>A live 3D branch map, dark mode, and a browser customer phone, so a judge can call us from their own laptop.</p></section>
+
+<section id="s8" data-d="Every technology and why we chose it"><h1>Tech stack</h1>
+<table><thead><tr><th style="width:32mm">Part</th><th style="width:54mm">What we use</th><th>Why, in one line</th></tr></thead><tbody>
+<tr><td>Web app</td><td>React 19, Vite, Tailwind CSS, Recharts, Framer Motion</td><td>Fast screens, charts and smooth motion</td></tr>
+<tr><td>Mobile app</td><td>Flutter</td><td>One codebase for Android and iOS</td></tr>
+<tr><td>Server</td><td>Node.js 24, Express</td><td>Same language as the web app; suits live connections</td></tr>
+<tr><td>Live updates</td><td>Socket.IO (WebSockets)</td><td>Calls and dashboards change without a refresh</td></tr>
+<tr><td>Database</td><td>MySQL 8</td><td>Asked for in the brief; strong rules between linked records</td></tr>
+<tr><td>Cache</td><td>Redis</td><td>Sign-in limits, faster reads, links servers</td></tr>
+<tr><td>Recordings</td><td>Private S3-compatible storage</td><td>Audio stays private and off the web server</td></tr>
+<tr><td>Phone calls</td><td>Exotel; Twilio for ARIA only</td><td>Exotel gives real Indian numbers and recording</td></tr>
+<tr><td>Browser calls</td><td>WebRTC</td><td>Direct two-way voice for the simulator</td></tr>
+<tr><td>AI</td><td>Groq: Whisper (speech to text) and an open-weight language model; ElevenLabs or Amazon Polly voice</td><td>Quick replies at low cost; the model can be swapped</td></tr>
+<tr><td>Notifications</td><td>Firebase Cloud Messaging</td><td>Asked for in the brief; built, waiting for a Firebase project</td></tr>
+<tr><td>Hosting</td><td>Docker on Render</td><td>The same package can run on AWS or any other cloud</td></tr>
+</tbody></table>
+<h2>Compared with the brief</h2>
+<p>The technical section names Laravel with React or Next.js, but the “Suggested Tech Stack” lists <b>MERN and Python</b>. We followed MERN (Express, React, Node.js) and swapped MongoDB for <b>MySQL 8</b>, which the brief asks for and which suits closely linked data.</p>
+<table><thead><tr><th style="width:43mm">Brief</th><th>Ours</th><th style="width:38mm">Match</th></tr></thead><tbody>
+<tr><td>Laravel</td><td>Node.js and Express</td><td class="part">Suggested alternative</td></tr>
+<tr><td>React.js / Next.js</td><td>React</td><td class="ok">Yes</td></tr>
+<tr><td>Flutter</td><td>Flutter; Android built</td><td class="part">iOS not yet built</td></tr>
+<tr><td>MySQL 8, Redis</td><td>MySQL 8, Redis</td><td class="ok">Yes</td></tr>
+<tr><td>Reverb / WebSockets</td><td>Socket.IO</td><td class="ok">Yes</td></tr>
+<tr><td>Exotel or Plivo</td><td>Exotel</td><td class="ok">Yes</td></tr>
+<tr><td>FCM push</td><td>Code built</td><td class="part">Needs Firebase setup</td></tr>
+<tr><td>Private S3 storage</td><td>Supported; uses local disk if no bucket is set</td><td class="part">Not run on a real bucket</td></tr>
+<tr><td>AWS or equivalent</td><td>Render, with Docker</td><td class="ok">Equivalent cloud</td></tr>
+</tbody></table></section>
+
+<section id="s9" data-d="How the pieces connect, and the data behind them"><h1>Architecture</h1>
+<p class="lead">One server handles the website, the API, live events and calls. Everything that must survive a restart sits outside it.</p>
+<svg viewBox="0 0 700 372" width="100%" role="img" aria-label="Architecture diagram">
+<g fill="none" stroke="#8a93b2" stroke-width="1.5"><path d="M120 92V134M350 92V134M580 92V134M120 262V300M350 262V300M580 262V300"/></g>
+<g fill="#8a93b2"><path d="M115 130l5 8 5-8zM345 130l5 8 5-8zM575 130l5 8 5-8zM115 296l5 8 5-8zM345 296l5 8 5-8zM575 296l5 8 5-8z"/></g>
+<g fill="#f1f3fb"><rect x="20" y="26" width="200" height="66" rx="8"/><rect x="250" y="26" width="200" height="66" rx="8"/><rect x="480" y="26" width="200" height="66" rx="8"/><rect x="20" y="304" width="200" height="60" rx="8"/><rect x="250" y="304" width="200" height="60" rx="8"/><rect x="480" y="304" width="200" height="60" rx="8"/></g>
+<rect x="20" y="138" width="660" height="124" rx="10" fill="#3949d6"/><g fill="#fff" fill-opacity=".14"><rect x="36" y="176" width="147" height="70" rx="6"/><rect x="196" y="176" width="147" height="70" rx="6"/><rect x="356" y="176" width="147" height="70" rx="6"/><rect x="516" y="176" width="148" height="70" rx="6"/></g>
+<g text-anchor="middle" font-size="13.5" fill="#121a33"><text class="b" x="120" y="54">Web app (React)</text><text x="120" y="74" font-size="11.5">managers and employees</text><text class="b" x="350" y="54">Mobile app (Flutter)</text><text x="350" y="74" font-size="11.5">staff on the move</text><text class="b" x="580" y="54">Exotel and Twilio</text><text x="580" y="74" font-size="11.5">the phone network</text>
+<text class="b" x="120" y="331">MySQL 8</text><text x="120" y="350" font-size="11.5">all business data</text><text class="b" x="350" y="331">Redis</text><text x="350" y="350" font-size="11.5">cache and shared events</text><text class="b" x="580" y="331">Private storage</text><text x="580" y="350" font-size="11.5">call recordings</text>
+<g fill="#fff"><text class="b" x="350" y="163">MY CONNECT server (Node.js, Express, Socket.IO)</text><g font-size="12.5"><text class="b" x="109" y="207">API</text><text x="109" y="227" font-size="11">role and branch checks</text><text class="b" x="269" y="207">Call engine</text><text x="269" y="227" font-size="11">routing, call status</text><text class="b" x="429" y="207">ARIA</text><text x="429" y="227" font-size="11">campaigns, overflow</text><text class="b" x="590" y="207">Background jobs</text><text x="590" y="227" font-size="11">recordings, AI review</text></g></g></g></svg>
+<h2>What happens to a request</h2>
+<ol><li>The server checks who you are, then your role, then limits the query to your branch or team.</li><li>Only then does it read or change the database.</li><li>The change is pushed to everyone allowed to see it, so dashboards update live.</li></ol>
+<h2>What we store</h2>
+<table><tbody>
+<tr><td style="width:43mm">Organisation</td><td>Branches, teams, users, sign-in sessions, central telephony settings</td></tr>
+<tr><td>CRM</td><td>Leads, customer timeline, follow-ups, branch targets, lead priority decisions</td></tr>
+<tr><td>Calls</td><td>Calls, recordings, AI suggestions, score corrections, provider events</td></tr>
+<tr><td>Compliance</td><td>Do Not Call list, consents, policies, reviews, audit log</td></tr>
+<tr><td>AI studio</td><td>Campaigns, ARIA call logs, sessions</td></tr></tbody></table>
+<h2>Can it grow?</h2>
+<p>Yes, in steps. Business data, recordings and sign-ins already live outside the server, and Redis can pass live events between servers. Before running several servers, three things need to move out of one server's memory: the call lock, simulator calls and the background jobs. Today we run one server, which suits a company of this size. We have not done a load test, so do not quote a user limit.</p></section>
+
+<section id="s10" data-d="How we protect accounts, calls and customer data"><h1>Security</h1>
+<p class="lead">Judges are told to look at this. The main idea: the server checks every request, so hiding a button is never our only protection.</p>
+<table><thead><tr><th style="width:40mm">Area</th><th>What we do</th></tr></thead><tbody>
+<tr><td>Passwords</td><td>Stored as salted scrypt hashes, never as readable text. Eight failed sign-ins lock that email and address for 15 minutes.</td></tr>
+<tr><td>Sessions</td><td>Only a hash of the session key is stored. On the web it sits in a cookie that page scripts cannot read. Sessions expire after 7 days and can be cancelled on the server.</td></tr>
+<tr><td>Roles</td><td>Every route checks the role on the server.</td></tr>
+<tr><td>Branch isolation</td><td>One shared filter covers lists, reports, files, live events and AI jobs. Other branches' records answer “not found”, so nobody can even tell they exist.</td></tr>
+<tr><td>Recordings</td><td>No public links. Audio is sent only after role and branch checks, and each play is logged. Encrypted storage is requested when a bucket is used.</td></tr>
+<tr><td>Exotel secrets</td><td>Encrypted with AES-256-GCM when saved in the app, and shown only as the last four characters.</td></tr>
+<tr><td>Messages from providers</td><td>Exotel calls carry a secret token. Twilio calls carry a checked signature.</td></tr>
+<tr><td>Web attacks</td><td>Parameterised queries stop SQL injection. Origin checks stop cross-site requests (CSRF). A content security policy limits which scripts can run. Uploads are checked by their real content.</td></tr>
+<tr><td>Audit log</td><td>Records telephony changes, user changes, recording plays and refusals, exports, score corrections and compliance actions.</td></tr>
+<tr><td>Customer rights</td><td>Do Not Call, consent records and a retention period for recordings.</td></tr>
+<tr><td>Live-call safety</td><td>Real calls (people and ARIA) can reach only the approved numbers in LIVE_CALL_ALLOWLIST, so the sample customers' made-up numbers are never dialled. Sessions end after 24 hours without use; passwords need a letter and a number.</td></tr>
+</tbody></table>
+<div class="note warn"><p><b>Say this carefully.</b> We provide tools that support India's calling and data-protection rules. We do not claim legal or TRAI certification, and we have not had an outside security audit.</p></div></section>
+
+<section id="s11" class="flow" data-d="What we checked and how"><h1>Testing</h1>
+<ul><li><b>Back end:</b> more than 160 automated tests, plus 116 checks on the AI studio's API. They run on throwaway databases with stand-in phone and AI providers, so they cost nothing and ring nobody.</li><li><b>Mobile:</b> 9 automated tests.</li><li><b>What they cover:</b> branch isolation, recording access, routing, missed calls, the outcome block, exports, Do Not Call, campaigns and storage.</li><li><b>By hand, with real calls:</b> outgoing calls on 8 December 2026 and an incoming call by extension on 10 December 2026.</li></ul></section>
+
+<section id="s12" data-d="What is live, what is simulated, what is pending"><h1>What is real and what is not</h1>
+<p class="lead">Learn this page. An honest “built and tested, not yet live” earns trust. A claim that fails in front of judges loses it.</p>
+<table><thead><tr><th style="width:52mm">Feature</th><th style="width:37mm">Status</th><th>What to say</th></tr></thead><tbody>
+<tr><td>Web app, roles, CRM, reports</td><td class="ok">Working</td><td>Live on our site with demo data.</td></tr>
+<tr><td>Simulator calls</td><td class="ok">Working</td><td>Real voice between browsers, with no phone network.</td></tr>
+<tr><td>Real calls through Exotel</td><td class="ok">Verified on trial</td><td>Outgoing, recording and incoming have each worked. Exotel now asks us to complete KYC before more outgoing calls.</td></tr>
+<tr><td>AI call review</td><td class="ok">Working</td><td>Ran on a real Exotel recording. Needs the AI key to be set.</td></tr>
+<tr><td>ARIA campaigns and overflow</td><td class="part">Built and tested</td><td>Tested with stand-in providers. Not yet run on a live line inside MY CONNECT.</td></tr>
+<tr><td>Flutter app</td><td class="part">Built for Android</td><td>Shows the day's work, leads, follow-ups and calls. Calling needs Exotel mode. iOS needs a Mac to build.</td></tr>
+<tr><td>Push notifications</td><td class="part">Built, not set up</td><td>Without Firebase, the app updates only while it is open.</td></tr>
+<tr><td>S3 recording storage</td><td class="part">Built and tested</td><td>Tested against a stand-in, not a real bucket.</td></tr>
+<tr><td>Call transfer</td><td class="part">Simulator only</td><td>Exotel's calling method does not offer it, so the app refuses rather than pretending.</td></tr>
+<tr><td>Plivo</td><td class="no">Not built</td><td>The brief says “Exotel and/or Plivo”. We chose Exotel.</td></tr>
+</tbody></table>
+<div class="note warn"><p><b>Do not say:</b></p><ul><li>“ARIA is calling real customers today.”</li><li>“We use AWS”, “Laravel” or “MongoDB”.</li><li>“Push notifications work” or “the iPhone app is ready”.</li><li>“Our AI predicts who will buy”, or any accuracy percentage.</li><li>“Employees can't take any call until the form is saved.” It blocks their next <b>outgoing</b> call.</li></ul></div></section>
+
+<section id="s13" data-d="Next steps and bigger ideas"><h1>What comes next</h1>
+<h2>Nearly there: built, needs an account or approval</h2>
+<table><thead><tr><th style="width:52mm">Step</th><th>What it needs</th></tr></thead><tbody>
+<tr><td>Full live calling</td><td>Exotel KYC approval</td></tr>
+<tr><td>ARIA on live calls</td><td>A paid Twilio account (the trial calls only verified numbers), or Exotel's voice-streaming feature</td></tr>
+<tr><td>Push notifications</td><td>A Firebase project</td></tr>
+<tr><td>iPhone app</td><td>A Mac to build it and an Apple developer account</td></tr>
+<tr><td>Cloud recording storage</td><td>A real S3 bucket</td></tr></tbody></table>
+<h2>Ideas for later</h2>
+<p>None of these is built. Present them as a roadmap.</p>
+<table><thead><tr><th style="width:52mm">Idea</th><th>Why it helps</th></tr></thead><tbody>
+<tr><td>ARIA in Tamil, Hindi and more</td><td>She is set up for Indian English today. Customers are more at ease in their own language.</td></tr>
+<tr><td>WhatsApp and SMS follow-ups</td><td>Send a quote or reminder from the same customer timeline.</td></tr>
+<tr><td>Live hints during a call</td><td>Suggest answers while the employee is still talking.</td></tr>
+<tr><td>Supervisor listen-in and whisper</td><td>Coach a new employee during a real call.</td></tr>
+<tr><td>Transfer on real calls</td><td>Introduce the customer to a colleague before handing over.</td></tr>
+<tr><td>Second phone provider</td><td>Plivo as a backup if Exotel is down.</td></tr>
+<tr><td>Learned lead scoring</td><td>Once enough real results exist, train a model and measure it properly.</td></tr>
+<tr><td>Two-step sign-in and company login</td><td>Stronger security for larger customers.</td></tr>
+<tr><td>Links to other business tools</td><td>Calendar, billing, or an existing CRM.</td></tr>
+<tr><td>Several servers</td><td>Shared call locks and a separate worker for growth to many branches.</td></tr></tbody></table></section>
+
+<section id="s14" data-d="Demo order, who says what, and backup plans"><h1>Running the presentation</h1>
+<h2>Demo in six steps (about five minutes)</h2>
+<ol><li><b>Super Admin:</b> show the company dashboard, the map and the two central numbers.</li><li><b>Branch Admin:</b> add an employee and point to the automatic extension. Show lead import.</li><li><b>The call:</b> sign in as Priya and set the status to Available. Call from the customer phone in another window, dial extension 1009, answer, talk, hang up.</li><li><b>The outcome:</b> show that the form opened by itself. Save it with a follow-up, then open the lead's timeline.</li><li><b>Control:</b> show that Priya has no Recordings menu, then play the recording as the Branch Admin and show the audit log.</li><li><b>AI:</b> show a call's quality score, then the ARIA campaign page and its stop button.</li></ol>
+<figure><img src="img/lead_timeline.jpg" alt="Lead timeline" style="height:46mm;object-fit:cover;object-position:bottom"><figcaption>Step 4: the saved call at the top of the customer's timeline.</figcaption></figure>
+<h2>Splitting it between speakers</h2>
+<table><thead><tr><th style="width:20mm">Part</th><th>Topic</th><th style="width:38mm">Study sections</th></tr></thead><tbody>
+<tr><td>1</td><td>Problem, solution and the pitch</td><td>1, 2, 3</td></tr><tr><td>2</td><td>Live demo of a call and the ten rules</td><td>4, 5, 6</td></tr><tr><td>3</td><td>AI features and ARIA</td><td>7</td></tr><tr><td>4</td><td>Tech stack, architecture, security, testing</td><td>8, 9, 10, 11</td></tr><tr><td>5</td><td>What is live, what comes next, closing</td><td>12, 13</td></tr></tbody></table>
+<p>Everyone should read section 15.</p>
+<h2>Before you start</h2>
+<ul><li>Open the live site ten minutes early to wake the server.</li><li>On Central telephony, <b>choose the simulator</b>. The customer phone page only works in that mode.</li><li>Use two browser profiles or two devices, because one browser keeps only one sign-in.</li><li>Allow the microphone, and use the same Wi-Fi on both devices. Wear headphones to avoid echo.</li><li>Do one full practice call.</li><li>If the internet fails, play the three-minute film and use the screenshots here.</li></ul></section>
+
+<section id="s15" data-d="Answers to practise out loud"><h1>Questions judges may ask</h1>
+<div class="qa"><b>Why didn't you use Laravel?</b><p>The problem statement also suggests MERN. Node.js suits live calls and dashboards, and we share one language between the server and the web app. We kept the brief's MySQL 8, Redis and Flutter.</p></div>
+<div class="qa"><b>MERN has MongoDB. Why MySQL?</b><p>The brief asks for MySQL 8. Our data is closely linked, and saving a call, lead and follow-up together needs reliable transactions.</p></div>
+<div class="qa"><b>How is one branch stopped from seeing another's data?</b><p>Every query passes through one filter based on who is signed in. If someone guesses another branch's record, the answer is “not found”. Automated tests check this for each role.</p></div>
+<div class="qa"><b>What if an employee closes the browser to avoid the outcome form?</b><p>The server remembers. The form returns when they come back, and their next outgoing call is refused until it is saved.</p></div>
+<div class="qa"><b>How do many branches share two numbers?</b><p>The central number is only the front door. The extension, the lead's owner or the next free person decides who gets the call.</p></div>
+<div class="qa"><b>What if everyone is busy?</b><p>ARIA can pick up if overflow is on. Otherwise the call is logged as missed and a call-back task is created.</p></div>
+<div class="qa"><b>Is the calling real?</b><p>Yes, through Exotel on a trial account, both ways. For the demo we use our simulator, which carries real voice between two browsers without phone charges.</p></div>
+<div class="qa"><b>Is ARIA live?</b><p>She is built and tested with stand-in providers. Running her on a live line needs a paid or approved provider account, which is our next step.</p></div>
+<div class="qa"><b>What if the AI is wrong?</b><p>It advises, and a person decides. Suggestions show their evidence, supervisors can correct scores, and our own code does the scoring.</p></div>
+<div class="qa"><b>Can ARIA annoy customers?</b><p>She has calling hours, a daily limit, limited retries, the Do Not Call list and one button that stops everything.</p></div>
+<div class="qa"><b>Who can hear recordings?</b><p>The Super Admin, and a Branch Admin for their own branch. Team leaders and employees cannot. Every play is logged.</p></div>
+<div class="qa"><b>What happens if Exotel goes down?</b><p>New real calls fail with a clear message, and the CRM keeps working. We recheck calls whose final status never arrived. A second provider is on our roadmap.</p></div>
+<div class="qa"><b>How will it scale?</b><p>Data, files and sign-ins already sit outside the server. Next we would share the call lock through Redis and give background jobs their own worker.</p></div>
+<div class="qa"><b>What was the hardest part?</b><p>Keeping calls correct. Phone providers can send the same update twice or in the wrong order, and two calls can reach for the same employee. We handle repeats safely and reserve one employee per call.</p></div>
+<div class="qa"><b>How is this different from an ordinary CRM or dialler?</b><p>Calling, CRM, recording, quality review and branch control are one system. The result of a call cannot get lost between two tools.</p></div>
+<h2>Words you may need</h2>
+<table><tbody>
+<tr><td style="width:36mm">Cloud PBX</td><td>A company phone system that runs on the internet instead of a box in the office</td></tr>
+<tr><td>CRM / ERP</td><td>Software for customer relationships / for running the organisation</td></tr>
+<tr><td>Extension</td><td>A short number for one employee, such as 1009</td></tr>
+<tr><td>Disposition</td><td>The outcome of a call, such as Interested or No answer</td></tr>
+<tr><td>Round robin</td><td>Taking turns, so calls are shared fairly</td></tr>
+<tr><td>Webhook</td><td>A message one system sends another when something happens, such as “the call ended”</td></tr>
+<tr><td>WebSocket</td><td>An open connection that lets the server update a screen instantly</td></tr>
+<tr><td>Transaction</td><td>A group of database changes that all succeed or all fail</td></tr>
+<tr><td>KYC</td><td>The identity check a phone provider requires before full use</td></tr></tbody></table></section>
+</body></html>

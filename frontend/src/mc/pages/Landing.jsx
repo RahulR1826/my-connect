@@ -94,7 +94,7 @@ export default function Landing() {
   const [sb, setSb] = useState(null);
   useEffect(() => { auth.switchboard().then(setSb).catch(() => {}); }, []);
   const numbers = sb ? { in: phone(sb.incomingNumber), out: phone(sb.outgoingNumber) } : null;
-  const primary = user ? { to: '/dashboard', label: 'Open your workspace' } : { to: '/login', label: 'Try the live demo' };
+  const primary = user ? { to: '/dashboard', label: 'Open your workspace' } : { to: '/login', label: 'Sign in' };
 
   return (
     <div className="mc-root mc-land">
@@ -182,11 +182,11 @@ export default function Landing() {
 
       <section className="mc-land-cta">
         <div>
-          <h2>Try it as each role</h2>
-          <p>Demo accounts for every role, with three branches of real-looking data. Open the customer phone in a second window to call in.</p>
+          <h2>One workspace for every role</h2>
+          <p>Super Admin, Branch Admin, Team Leader and Employee each sign in to their own view of the same switchboard, scoped to their branch and team.</p>
         </div>
         <div className="mc-land-ctas">
-          <Link to={primary.to} className="mc-btn mc-btn-lg mc-btn-on-dark">{user ? 'Open your workspace' : 'Sign in with a demo account'}</Link>
+          <Link to={primary.to} className="mc-btn mc-btn-lg mc-btn-on-dark">{user ? 'Open your workspace' : 'Sign in'}</Link>
           <a href="/phone" target="_blank" rel="noopener" className="mc-btn mc-btn-lg mc-btn-ghost-dark">Open the customer phone</a>
         </div>
       </section>

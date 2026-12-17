@@ -1,0 +1,15 @@
+{
+  "name": "myconnect-film",
+  "private": true,
+  "type": "module",
+  "description": "MY CONNECT 3:00 submission film, rendered in code on the GPU",
+  "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@fontsource/schibsted-grotesk": "^5.3.1",
+    "playwright-core": "^1.63.0",
+    "qrcode": "^1.5.4",
+    "three": "^0.186.1",
+    "ws": "^8.23.2"
+  }
+}

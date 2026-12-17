@@ -63,7 +63,9 @@ before(async () => {
     tokens[k] = (await r.json()).token;
   }
 });
-after(() => { ov._resetOverflow(); return new Promise(r => { server.close(r); server.closeAllConnections(); }); });
+// Close every stream socket first: an upgraded socket left open by a failed test would keep server.close() waiting.
+const openSockets = new Set();
+after(() => { ov._resetOverflow(); for (const ws of openSockets) ws.terminate(); return new Promise(r => { server.close(r); server.closeAllConnections(); }); });
 
 const api = async (who, route, { method = 'GET', body } = {}) => {
   const res = await fetch(`${base}/api${route}`, { method, headers: { Authorization: `Bearer ${tokens[who]}`, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -100,7 +102,7 @@ test('overflow settings: Super Admin only, validated, audited', async () => {
   assert.equal(r.data.wouldTakeNow, true);
   assert.ok((await q("SELECT 1 FROM audit_events WHERE action = 'telephony.aria_overflow_changed'").get()));
   const cfg = await api('super', '/telephony-config');
-  assert.match(cfg.data.config.exotel.webhookUrls.ariaStream, /^wss:\/\/myconnect\.example\.test\/api\/telephony\/exotel\/stream\?sample-rate=16000&t=overflow-webhook-token-0123456789$/, 'host visible, token only in the query');
+  assert.match(cfg.data.config.exotel.webhookUrls.ariaStream, /^wss:\/\/myconnect\.example\.test\/api\/telephony\/exotel\/stream\/overflow-webhook-token-0123456789\?sample-rate=16000$/, 'host visible, token in the path');
 });
 
 test('human routing keeps priority: with overflow on, an available employee is still rung first', async () => {
@@ -130,9 +132,10 @@ test('nobody answers: ARIA takes the call, links it to the human call and lead, 
   // Exotel's Voicebot applet opens the stream for the same CallSid.
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/telephony/exotel/stream?sample-rate=16000`, { headers: { Authorization: `Basic ${Buffer.from(`aria:${TOKEN}`).toString('base64')}` } });
   const inbox = []; ws.on('message', d => inbox.push(JSON.parse(String(d))));
+  openSockets.add(ws); ws.on('close', () => openSockets.delete(ws));
   await new Promise((res, rej) => { ws.once('open', res); ws.once('error', rej); });
   const send = o => ws.send(JSON.stringify(o));
-  const waitFor = (pred, ms = 3000) => new Promise((res, rej) => { const t0 = Date.now(); const tick = () => { const i = inbox.findIndex(pred); if (i >= 0) return res(inbox.splice(0, i + 1).pop()); if (Date.now() - t0 > ms) return rej(new Error('timeout')); setTimeout(tick, 10); }; tick(); });
+  const waitFor = (pred, ms = 10000) => new Promise((res, rej) => { const t0 = Date.now(); const tick = () => { const i = inbox.findIndex(pred); if (i >= 0) return res(inbox.splice(0, i + 1).pop()); if (Date.now() - t0 > ms) return rej(new Error('timeout')); setTimeout(tick, 10); }; tick(); });
   send({ event: 'start', stream_sid: 'MZov', start: { stream_sid: 'MZov', call_sid: 'ov-aria', from: lead.phone, to: '+914440001000', custom_parameters: {}, media_format: { encoding: 'raw', sample_rate: '16000' } } });
   const greet = await waitFor(m => m.event === 'mark');
   send({ event: 'mark', stream_sid: 'MZov', mark: { name: greet.mark.name } });

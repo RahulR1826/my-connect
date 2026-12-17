@@ -4,13 +4,8 @@ import { ArrowLeft, Eye, EyeOff, PhoneCall, Waypoints } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { auth, errorMessage } from '../api';
 import { Button, ErrorNote, Field } from '../ui';
-import { ROLE_LABEL, phone } from '../format';
+import { phone } from '../format';
 import Switchboard from '../Switchboard';
-
-// The roles the jury most needs to try, in the order of the demo story.
-const DEMO_PICKS = ['superadmin', 'chennai.admin', 'chennai.tl', 'priya', 'arjun', 'bengaluru.admin'];
-
-const initials = name => name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
 export default function SignIn() {
   const { user, login } = useAuth();
@@ -20,11 +15,9 @@ export default function SignIn() {
   const [show, setShow] = useState(false);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [demo, setDemo] = useState(null);
   const [sb, setSb] = useState(null);
   const card = useRef(null);
 
-  useEffect(() => { auth.demoAccounts().then(setDemo).catch(() => setDemo({ enabled: false })); }, []);
   useEffect(() => { auth.switchboard().then(setSb).catch(() => {}); }, []);
 
   if (user) return <Navigate to={location.state?.from?.startsWith('/') ? location.state.from : '/dashboard'} replace />;
@@ -46,9 +39,6 @@ export default function SignIn() {
     }
   };
 
-  const picks = demo?.enabled
-    ? DEMO_PICKS.map(p => demo.accounts.find(a => a.email.startsWith(p + '@'))).filter(Boolean)
-    : [];
   const numbers = sb ? { in: phone(sb.incomingNumber), out: phone(sb.outgoingNumber) } : null;
 
   return (
@@ -86,24 +76,6 @@ export default function SignIn() {
             </Field>
             <Button type="submit" variant="primary" block loading={busy === 'form'} className="mc-btn-lg">Sign in</Button>
           </form>
-
-          {picks.length > 0 && (
-            <section className="mc-demo" aria-labelledby="mc-demo-title">
-              <div className="mc-demo-rule"><span id="mc-demo-title">Or try a demo account</span></div>
-              <p>Each opens the workspace for that role, with its own branch and data.</p>
-              <div className="mc-demo-list">
-                {picks.map((a, i) => (
-                  <button key={a.email} disabled={Boolean(busy)} onClick={() => signIn(a.email, demo.password, a.email)} style={{ animationDelay: `${i * 40}ms` }}>
-                    <span className={`mc-demo-av is-${a.role}`} aria-hidden="true">{initials(a.name)}</span>
-                    <span className="mc-demo-who">
-                      <strong>{busy === a.email ? 'Signing in…' : a.name}</strong>
-                      <small>{ROLE_LABEL[a.role]}, {a.branchName || 'all branches'}</small>
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          )}
         </div>
       </main>
     </div>

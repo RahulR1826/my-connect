@@ -1042,11 +1042,12 @@ button.mc-check.is-on { background: var(--good); border-color: var(--good); curs
 .mc-geo-exchange-core { fill: var(--signal); }
 .mc-geo-exchange-ring { fill: none; stroke: #f0a30a88; stroke-dasharray: 3 4; }
 .mc-geo-tether { stroke: #f0a30a55; stroke-dasharray: 2 4; fill: none; }
-.mc-geo-flight path { fill: none; stroke: var(--signal); stroke-linecap: round; stroke-dasharray: .22 1; stroke-dashoffset: 1.22; filter: drop-shadow(0 0 4px #f0a30acc); animation: mc-geo-fly 1.2s cubic-bezier(.45, 0, .2, 1) forwards, mc-fade-out .5s 1.9s ease-in forwards; }
+.mc-geo-flight path { fill: none; stroke: var(--signal); stroke-linecap: round; stroke-dasharray: .22 2; stroke-dashoffset: .22; filter: drop-shadow(0 0 4px #f0a30acc); animation: mc-geo-fly 1.2s cubic-bezier(.45, 0, .2, 1) forwards, mc-fade-out .5s 1.9s ease-in forwards; }
 .mc-geo-flight.is-out path { stroke: var(--geo-flow); filter: drop-shadow(0 0 4px #7fd3e8cc); }
 .mc-geo-ripple { fill: none; stroke: var(--signal); opacity: 0; transform-box: fill-box; transform-origin: center; animation: mc-geo-ripple 1.2s ease-out both; }
 .mc-geo-flight.is-out .mc-geo-ripple { stroke: var(--geo-flow); }
-@keyframes mc-geo-fly { to { stroke-dashoffset: 0; } }
+/* The gap is longer than the path, so only one comet shows: it enters at the start and leaves past the end. */
+@keyframes mc-geo-fly { to { stroke-dashoffset: -1; } }
 @keyframes mc-geo-ripple { 0% { opacity: .95; transform: scale(.4); } 100% { opacity: 0; transform: scale(2.6); } }
 @keyframes mc-fade-out { to { opacity: 0; } }
 .mc-geo-zoom button.is-on { background: var(--geo-ink); color: var(--geo-bg); }

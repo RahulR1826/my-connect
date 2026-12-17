@@ -11,6 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { getDb, nowIso, ignoreDuplicate } from '../db/index.js';
 import { httpError } from '../utils/httpError.js';
+import { logger } from '../utils/logger.js';
 import { encryptionAvailable, isEncrypted, open, seal } from '../utils/secretBox.js';
 
 export const PROVIDERS = ['simulator', 'exotel', 'twilio', 'plivo'];
@@ -88,7 +89,21 @@ export async function exotelWebhookUrls() {
   // The token travels in the query string only: credentials in the URL (wss://user:pass@host) hide the host in the
   // settings page and are refused by some applet fields. The stream checks the query token in constant time.
   const ws = base.replace(/^http/, 'ws');
-  return { status: u('status'), dialWhom: u('dial-whom'), passthru: u('passthru'), ariaStream: `${ws}/api/telephony/exotel/stream?sample-rate=16000&t=${encodeURIComponent(token)}` };
+  return { status: u('status'), dialWhom: u('dial-whom'), passthru: u('passthru'), ariaStream: `${ws}/api/telephony/exotel/stream/${encodeURIComponent(token)}?sample-rate=16000` };
+}
+
+/**
+ * What the settings form shows for Exotel: the account in use, wherever it comes from (saved here or the server
+ * environment). Secrets are masked; sending a masked value back keeps the stored one, so nothing is retyped.
+ */
+async function exotelFormValues(r) {
+  const ex = (await exotelCredentials()), saved = storedCreds(r);
+  const fromEnv = ex.source === 'environment';
+  return {
+    accountSid: fromEnv ? mask(ex.accountSid) : saved.accountSid || '',
+    apiKey: mask(ex.apiKey), apiToken: mask(ex.apiToken),
+    subdomain: fromEnv ? ex.subdomain : saved.subdomain || '',
+  };
 }
 
 async function map(r) {
@@ -116,12 +131,14 @@ async function map(r) {
   if (r.provider === 'exotel' || creds.accountSid || process.env.EXOTEL_ACCOUNT_SID) {
     const ex = (await exotelCredentials());
     out.exotel = {
+      credentials: (await exotelFormValues(r)),
       configured: ex.complete, source: ex.source, subdomain: ex.subdomain,
       accountSid: ex.accountSid ? mask(ex.accountSid) : '',
       publicBaseUrl: publicBaseUrl() || null,
       webhookUrls: (await exotelWebhookUrls()), // contains the webhook token: Super Admin only (route is role-checked)
     };
   }
+  if (r.provider === 'exotel') { out.credentials = out.exotel.credentials; out.credentialsComplete = out.exotel.configured; }
   return out;
 }
 
@@ -135,9 +152,32 @@ export async function getCentralNumbers() {
   return r ? { incomingNumber: r.incoming_number, outgoingNumber: r.outgoing_number, provider: r.provider, live: CAPABILITIES[r.provider]?.carrier === true } : null;
 }
 
-export async function ensureTelephonyConfig({ incomingNumber, outgoingNumber }) {
+/** The organisation's own two numbers from the server environment (EXOTEL_INCOMING_NUMBER, EXOTEL_OUTGOING_NUMBER), or null. */
+export function environmentNumbers() {
+  const clean = v => String(v || '').replace(/[\s().-]/g, '');
+  const incomingNumber = clean(process.env.EXOTEL_INCOMING_NUMBER), outgoingNumber = clean(process.env.EXOTEL_OUTGOING_NUMBER);
+  if (!incomingNumber && !outgoingNumber) return null;
+  const valid = n => /^\+\d{8,15}$/.test(n);
+  if (!valid(incomingNumber) || !valid(outgoingNumber) || incomingNumber === outgoingNumber) {
+    logger.warn('EXOTEL_INCOMING_NUMBER and EXOTEL_OUTGOING_NUMBER must be two different numbers in +country form. They were ignored.');
+    return null;
+  }
+  return { incomingNumber, outgoingNumber };
+}
+
+/**
+ * Creates the central row on a new database. The numbers come from the environment when set, else the demo pair given here.
+ * A row still holding the demo pair is moved to the environment numbers; numbers saved in the app are never overwritten.
+ */
+export async function ensureTelephonyConfig(demo) {
+  const env = environmentNumbers(), first = env || demo;
   (await ignoreDuplicate(getDb().prepare(`INSERT INTO telephony_config (id, provider, incoming_number, outgoing_number) VALUES ('central', 'simulator', ?, ?)`)
-    .run(incomingNumber, outgoingNumber)));
+    .run(first.incomingNumber, first.outgoingNumber)));
+  if (env) {
+    (await getDb().prepare(`UPDATE telephony_config SET incoming_number = ?, outgoing_number = ?, updated_at = ?
+      WHERE id = 'central' AND incoming_number = ? AND outgoing_number = ?`)
+      .run(env.incomingNumber, env.outgoingNumber, nowIso(), demo.incomingNumber, demo.outgoingNumber));
+  }
 }
 
 export async function recordProviderError(message) {

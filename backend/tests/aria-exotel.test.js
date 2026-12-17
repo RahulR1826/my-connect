@@ -65,7 +65,9 @@ before(async () => {
   const admin = (await q("SELECT id FROM users WHERE role = 'super_admin' LIMIT 1").get());
   (await updateTelephonyConfig(admin.id, { provider: 'exotel' }));
 });
-after(() => new Promise(r => { server.close(r); server.closeAllConnections(); }));
+// Close every stream socket first: an upgraded socket left open by a failed test would keep server.close() waiting.
+const openSockets = new Set();
+after(() => new Promise(r => { for (const ws of openSockets) ws.terminate(); server.close(r); server.closeAllConnections(); }));
 
 const LOUD = (() => { const b = Buffer.alloc(3200); for (let i = 0; i < 1600; i++) b.writeInt16LE(i % 2 ? 9000 : -9000, i * 2); return b; })();
 const QUIET = Buffer.alloc(3200);
@@ -73,9 +75,11 @@ const QUIET = Buffer.alloc(3200);
 function openStream({ auth = TOKEN } = {}) {
   const headers = auth ? { Authorization: `Basic ${Buffer.from(`aria:${auth}`).toString('base64')}` } : {};
   const ws = new WebSocket(`ws://127.0.0.1:${port}/api/telephony/exotel/stream?sample-rate=16000`, { headers });
+  openSockets.add(ws); ws.on('close', () => openSockets.delete(ws));
   const inbox = [];
   ws.on('message', d => inbox.push(JSON.parse(String(d))));
-  const waitFor = (pred, ms = 3000) => new Promise((resolve, reject) => {
+  // 10 s: when every test file runs at once the machine is busy, and 3 s was not always enough.
+  const waitFor = (pred, ms = 10000) => new Promise((resolve, reject) => {
     const t0 = Date.now();
     const tick = () => { const i = inbox.findIndex(pred); if (i >= 0) return resolve(inbox.splice(0, i + 1).pop()); if (Date.now() - t0 > ms) return reject(new Error('timed out waiting for a stream message')); setTimeout(tick, 10); };
     tick();
@@ -106,10 +110,10 @@ test('outbound ARIA call asks Exotel to ring the customer and stream to our wss 
   assert.equal(req.form.CustomField, `aria:${r.sessionId}`);
   assert.ok(req.form.CallerId, 'central outgoing number is the caller id');
   const u = new URL(req.form.StreamUrl.replace(/^wss:/, 'https:'));
-  assert.equal(u.pathname, '/api/telephony/exotel/stream');
+  assert.equal(u.pathname, `/api/telephony/exotel/stream/${TOKEN}`, 'token in the path: Exotel may drop query parameters');
   assert.equal(u.searchParams.get('sample-rate'), '16000');
   assert.equal(u.searchParams.get('s'), r.sessionId);
-  assert.equal(u.searchParams.get('t'), TOKEN); assert.equal(u.username, '', 'no credentials in the URL');
+  assert.equal(u.username, '', 'no credentials in the URL');
   assert.equal(getSessionMetadata(r.sessionId).transport, 'exotel');
   firstSession = r.sessionId;
 });
@@ -121,6 +125,17 @@ test('demo mode refuses ARIA calls to numbers that are not on the allowlist', as
 test('the stream refuses a connection without the secret token', async () => {
   const s = openStream({ auth: 'wrong-token' });
   await assert.rejects(s.opened);
+});
+
+test('the stream accepts the token as the last path segment (Exotel Voicebot drops query parameters)', async () => {
+  const open = path => new Promise((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}${path}`); openSockets.add(ws); ws.on('close', () => openSockets.delete(ws));
+    ws.on('open', () => { ws.close(); resolve(true); }); ws.on('error', reject); ws.on('unexpected-response', () => reject(new Error('refused')));
+  });
+  assert.equal(await open(`/api/telephony/exotel/stream/${TOKEN}`), true);
+  assert.equal(await open(`/api/telephony/exotel/stream/${TOKEN}?sample-rate=16000`), true);
+  await assert.rejects(open('/api/telephony/exotel/stream/wrong-token'));
+  await assert.rejects(open('/api/telephony/exotel/stream'));
 });
 
 test('a full ARIA conversation over the stream: greet, listen, answer, hang up, record in the CRM', async () => {

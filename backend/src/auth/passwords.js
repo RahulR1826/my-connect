@@ -18,6 +18,13 @@ export async function verifyPassword(password, salt, hash) {
   return expected.length === key.length && timingSafeEqual(key, expected);
 }
 
+/** Why a new password is not acceptable, or null when it is. 8–128 characters with at least one letter and one number. */
+export function passwordProblem(password) {
+  if (typeof password !== 'string' || password.length < 8 || password.length > 128) return 'The password must be 8–128 characters.';
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) return 'The password must contain at least one letter and one number.';
+  return null;
+}
+
 export function validatePassword(password) {
-  return typeof password === 'string' && password.length >= 8 && password.length <= 128;
+  return passwordProblem(password) === null;
 }

@@ -37,7 +37,7 @@ export default function Account() {
           <form className="mc-stack" onSubmit={save}>
             <ErrorNote error={error} />
             <Field label="Current password"><input className="mc-input" type="password" autoComplete="current-password" required value={f.currentPassword} onChange={e => setF({ ...f, currentPassword: e.target.value })} /></Field>
-            <Field label="New password" hint="8 to 128 characters."><input className="mc-input" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={f.newPassword} onChange={e => setF({ ...f, newPassword: e.target.value })} /></Field>
+            <Field label="New password" hint="8 to 128 characters, with at least one letter and one number."><input className="mc-input" type="password" autoComplete="new-password" required minLength={8} maxLength={128} value={f.newPassword} onChange={e => setF({ ...f, newPassword: e.target.value })} /></Field>
             <Field label="Repeat new password"><input className="mc-input" type="password" autoComplete="new-password" required value={f.confirm} onChange={e => setF({ ...f, confirm: e.target.value })} /></Field>
             <div><Button type="submit" variant="primary" loading={busy}>Change password</Button></div>
           </form>

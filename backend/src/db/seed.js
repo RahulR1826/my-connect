@@ -9,7 +9,12 @@ import { syncLeadDnd } from '../compliance/suppression.js';
 
 export const DEMO_PASSWORD = 'Demo@1234';
 export const DEMO_DOMAIN = 'myconnect.demo';
-export const demoModeEnabled = () => process.env.DEMO_MODE !== 'false';
+// Public demo mode (shared accounts, one-click sign-in, Demo@1234) is off unless DEMO_MODE=true, so a
+// deployment that forgets the variable never exposes shared accounts.
+export const demoModeEnabled = () => process.env.DEMO_MODE === 'true';
+// The sample organisation (branches, staff, leads, calls) is created on an empty database in demo mode, or
+// with SEED_SAMPLE_DATA=true when the shared demo accounts are not wanted.
+export const sampleDataEnabled = () => demoModeEnabled() || process.env.SEED_SAMPLE_DATA === 'true';
 export const CENTRAL_NUMBERS = { incomingNumber: '+914440001000', outgoingNumber: '+914440002000' };
 
 const BRANCHES = [
@@ -90,7 +95,7 @@ export async function demoAccounts() {
 export async function seedDemoData({ now = new Date() } = {}) {
   const db = getDb();
   (await ensureTelephonyConfig(CENTRAL_NUMBERS));
-  if (!demoModeEnabled() || (await db.prepare('SELECT COUNT(*) AS n FROM users').get()).n > 0) return false;
+  if (!sampleDataEnabled() || (await db.prepare('SELECT COUNT(*) AS n FROM users').get()).n > 0) return false;
 
   const hashed = [];
   for (const p of PEOPLE) hashed.push(await hashPassword(DEMO_PASSWORD));

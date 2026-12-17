@@ -104,6 +104,8 @@ export async function generateOpeningGreeting(ctx={}){
   // Phase 8: the recording notice set in the Compliance Centre (off by default) is said before anything else.
   const notice=(await recordingNoticeText());
   const identity=(notice?notice+' ':'')+'Hi'+name+', this is '+(ctx.agentName||'Aria')+', the AI assistant for '+(ctx.businessName||'NexusCall')+'. ';
+  // A customer who called us in: no sales pitch, and the brand is MY CONNECT unless the business set its own name.
+  if(ctx.inbound)return (notice?notice+' ':'')+'Hi'+name+', this is '+(ctx.agentName||'Aria')+', the AI assistant for '+(ctx.businessName&&ctx.businessName!=='NexusCall'?ctx.businessName:'MY CONNECT')+'. Our team is busy right now, but I can help you. What can I do for you today?';
   if(ctx.callbackReason)return identity+'You asked me to call back about '+ctx.callbackReason+'. Is now still a good time?';
   return identity+openingPurpose(ctx)+' Is now a good time for a quick chat?';
 }

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MY CONNECT — 3:00 film</title>
+<style>
+  html, body { margin: 0; background: #070b18; color: #8b95b5; font: 13px ui-monospace, monospace; overflow: hidden; }
+  canvas { display: block; width: 100vw; max-width: calc(100vh * 16 / 9); margin: 0 auto; }
+  #ui { position: fixed; left: 12px; bottom: 10px; }
+  body.render #ui { display: none; }
+  body.render canvas { width: 1920px; max-width: none; }
+</style>
+<script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js", "three/addons/": "/node_modules/three/examples/jsm/" } }</script>
+</head>
+<body>
+<canvas id="cv" width="1920" height="1080"></canvas>
+<div id="ui">space play · ←/→ 1 s · shift ±5 s · , . frame · [ ] shot — <span id="tc"></span></div>
+<script type="module">
+  import { loadFonts } from './lib.js';
+  import { Engine } from './engine.js';
+  const q = new URLSearchParams(location.search);
+  const { init, film, DURATION } = await import(`./${q.get('film') || 'shots'}.js`);
+  await loadFonts();
+  const E = new Engine(document.getElementById('cv'));
+  await init(E);
+  window.E = E;
+  if (q.has('ws')) {
+    document.body.classList.add('render');
+    const ws = new WebSocket(`ws://127.0.0.1:${q.get('ws')}`); ws.binaryType = 'arraybuffer';
+    ws.onmessage = async ev => {
+      const m = JSON.parse(ev.data);
+      try { await E.renderFrame(m.t, film, m.samples || 1, m.shutter ?? 0.5); ws.send(E.readPixels().buffer); }
+      catch (e) { ws.send(JSON.stringify({ error: String(e && e.stack || e) })); }
+    };
+    ws.onopen = () => ws.send(JSON.stringify({ ready: true }));
+  } else {
+    let t = parseFloat(q.get('t') || '0'), playing = !q.has('pause'), busy = false, last = performance.now();
+    const tc = document.getElementById('tc'); const cuts = film.shots.map(s => s.a);
+    addEventListener('keydown', e => {
+      if (e.key === ' ') playing = !playing;
+      if (e.key === 'ArrowRight') t += e.shiftKey ? 5 : 1; if (e.key === 'ArrowLeft') t -= e.shiftKey ? 5 : 1;
+      if (e.key === '.') { playing = false; t += 1 / 60; } if (e.key === ',') { playing = false; t -= 1 / 60; }
+      if (e.key === ']') t = cuts.find(x => x > t + 1e-3) ?? 0; if (e.key === '[') t = [...cuts].reverse().find(x => x < t - 0.1) ?? 0;
+      t = ((t % DURATION) + DURATION) % DURATION;
+    });
+    const loop = async now => {
+      if (playing) t = (t + (now - last) / 1000) % DURATION; last = now;
+      if (!busy) { busy = true; await E.renderFrame(t, film, 1); busy = false; tc.textContent = `${t.toFixed(2)} s · ${film.at(t).id}`; }
+      requestAnimationFrame(loop);
+    };
+    requestAnimationFrame(loop);
+  }
+</script>
+</body>
+</html>

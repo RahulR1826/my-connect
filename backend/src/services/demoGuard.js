@@ -22,10 +22,12 @@ export function assertTelephonyEditable(user) {
 const allowlist = () => new Set(String(process.env.LIVE_CALL_ALLOWLIST || '').split(',').map(n => normalizeNumber(n.trim())).filter(Boolean));
 
 /** In demo mode a real-carrier call may only connect numbers that the operator has approved for testing. */
+// LIVE_CALL_ALLOWLIST is also honoured outside demo mode: while it is set, the sample organisation's
+// made-up customer numbers (which may belong to real strangers) can never be dialled by mistake.
 export function assertLiveCallAllowed(...numbers) {
-  if (!demoModeEnabled()) return;
   const ok = allowlist();
+  if (!demoModeEnabled() && !ok.size) return;
   if (!ok.size) throw httpError(403, 'Real phone calls are switched off in the public demo. The operator can allow test numbers with LIVE_CALL_ALLOWLIST.', 'DEMO_LIVE_CALLS_OFF');
   const blocked = numbers.filter(n => !ok.has(normalizeNumber(String(n || ''))));
-  if (blocked.length) throw httpError(403, 'In the public demo, real calls can only connect approved test numbers', 'DEMO_NUMBER_NOT_ALLOWED');
+  if (blocked.length) throw httpError(403, demoModeEnabled() ? 'In the public demo, real calls can only connect approved test numbers' : 'This number is not on the approved list for live calls (LIVE_CALL_ALLOWLIST)', 'DEMO_NUMBER_NOT_ALLOWED');
 }
