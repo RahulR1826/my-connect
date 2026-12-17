@@ -14,6 +14,7 @@ import { saveCallLog, updateCallLog } from '../config/database.js';
 import { addDoNotCall, updateContact } from '../services/contactService.js';
 import { transcribeAudio } from '../services/sttService.js';
 import { synthesizePcm } from '../services/ttsService.js';
+import { piperConfigured, groqSttConfigured, warmPiper } from '../services/localVoice.js';
 import { normalizeNumber } from '../services/twilioService.js';
 import { exotelCredentials, exotelWebhookToken, getTelephonyConfig, publicBaseUrl } from '../repositories/telephonyConfigRepository.js';
 import { ariaExotelClient } from '../telephony/exotel/service.js';
@@ -45,7 +46,9 @@ export async function exotelAriaStatus() {
   const missing = [];
   if (!(await exotelCredentials()).complete) missing.push('Exotel account details');
   if (!publicBaseUrl()) missing.push('a public https URL (PUBLIC_URL or the ngrok tunnel)');
-  if (!config.elevenlabs.sttConfigured || !config.elevenlabs.voiceId) missing.push('ElevenLabs voice (ELEVEN_API_KEY, ELEVEN_VOICE_ID)');
+  const eleven = config.elevenlabs.sttConfigured && config.elevenlabs.voiceId;
+  if (!eleven && !piperConfigured()) missing.push('a voice for ARIA (ElevenLabs: ELEVEN_API_KEY, ELEVEN_VOICE_ID; or Piper: PIPER_PATH, PIPER_MODEL)');
+  if (!config.elevenlabs.sttConfigured && !groqSttConfigured()) missing.push('speech to text (ELEVEN_API_KEY, or Groq as the language model)');
   // No LLM key is not blocking: ARIA then answers with its safe fallback (offers a team callback).
   return { ready: missing.length === 0, missing };
 }
@@ -317,8 +320,10 @@ const maskStreamUrl = u => String(u || '').replace(/([?&]t=|\/stream\/)[^&/?]+/g
 
 export function attachAriaStream(httpServer, opts = {}) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  if (!opts.deps) warmPiper(); // load the free local voice now, so the first greeting is not delayed
   httpServer.on('upgrade', async (req, socket, head) => {
     if (!req.url?.startsWith(STREAM_PATH)) return; // Socket.IO handles its own path
+    if (!opts.deps) warmPiper(); // restarts the local voice if it stopped
     let authorized = false;
     try { authorized = await streamAuthorized(req); } catch (e) { logger.error(`ARIA stream auth failed: ${e.message}`); }
     if (!authorized) { logger.warn(`ARIA stream refused: bad token (url ${maskStreamUrl(req.url)}, basic auth ${/^Basic\s/i.test(req.headers.authorization || '') ? 'yes' : 'no'})`); socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }

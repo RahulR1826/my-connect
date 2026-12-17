@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
+import { piperConfigured, piperSynthesize } from './localVoice.js';
 
 /**
  * Convert text to speech using ElevenLabs TTS
@@ -71,9 +72,26 @@ export async function textToSpeechBase64(text, voiceId = null) {
  * Text to raw PCM (signed 16-bit little-endian, mono) at 8000, 16000 or 24000 Hz, for telephony audio streams
  * (Exotel AgentStream). ElevenLabs returns PCM directly with output_format=pcm_<rate>.
  */
+// After ElevenLabs fails, skip it for a while so every sentence of a call does not wait for a refusal first.
+const ELEVEN_COOL_OFF_MS = 10 * 60 * 1000;
+let elevenPcmDownUntil = 0;
+
+/**
+ * Text to PCM for the Exotel phone route: ElevenLabs first, then the free Piper voice on this machine
+ * (PIPER_PATH, PIPER_MODEL) when ElevenLabs is not set up or refuses.
+ */
 export async function synthesizePcm(text, sampleRate = 16000, voiceId = null) {
   const vid = voiceId || config.elevenlabs.voiceId;
-  if (!config.elevenlabs.sttConfigured || !vid) throw Object.assign(new Error('ElevenLabs TTS not configured. Set ELEVEN_API_KEY and ELEVEN_VOICE_ID.'), { code: 'TTS_NOT_CONFIGURED' });
+  const elevenReady = config.elevenlabs.sttConfigured && vid && Date.now() >= elevenPcmDownUntil;
+  if (elevenReady) {
+    try { return await elevenPcm(text, sampleRate, vid); }
+    catch (err) { if (!piperConfigured()) throw err; elevenPcmDownUntil = Date.now() + ELEVEN_COOL_OFF_MS; logger.warn('ARIA voice: ElevenLabs refused, using Piper for the next 10 minutes'); }
+  }
+  if (piperConfigured()) return piperSynthesize(text, [8000, 16000, 24000].includes(Number(sampleRate)) ? Number(sampleRate) : 16000);
+  throw Object.assign(new Error('No voice for ARIA: set ELEVEN_API_KEY and ELEVEN_VOICE_ID, or PIPER_PATH and PIPER_MODEL.'), { code: 'TTS_NOT_CONFIGURED' });
+}
+
+async function elevenPcm(text, sampleRate, vid) {
   const rate = [8000, 16000, 24000].includes(Number(sampleRate)) ? Number(sampleRate) : 16000;
   try {
     const response = await axios.post(`https://api.elevenlabs.io/v1/text-to-speech/${vid}?output_format=pcm_${rate}`,

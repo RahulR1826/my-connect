@@ -115,8 +115,6 @@ export default function Telephony() {
             {CAPABILITY_TEXT(config.capabilities || {}).map(t => <li key={t}>{t}</li>)}
           </ul>
         </Panel>
-        {config.exotel && <ExotelStatus config={config} />}
-        <AriaOverflow />
         <Panel title="Rules this setup enforces">
           <ul className="mc-stack" style={{ listStyle: 'none', padding: 0, margin: 0, gap: 12, fontSize: 13.5 }}>
             <li className="mc-row" style={{ alignItems: 'flex-start', flexWrap: 'nowrap' }}><Lock size={16} color="var(--line)" style={{ flex: 'none', marginTop: 2 }} /><span>Only the Super Admin can see or change the provider account. Credentials are never shown in full again after saving.</span></li>
@@ -125,6 +123,11 @@ export default function Telephony() {
           </ul>
         </Panel>
         </div>
+      </div>
+
+      <div className={`${config.exotel ? 'mc-cols-even' : ''} mc-section`}>
+        {config.exotel && <ExotelStatus config={config} />}
+        <AriaOverflow />
       </div>
 
       <div className="mc-section"><CallMenu directory={directory.data?.directory} /></div>
@@ -176,16 +179,24 @@ function ExotelStatus({ config }) {
           <dt>Last webhook</dt><dd>{config.lastWebhookAt ? dateTime(config.lastWebhookAt) : 'None received yet'}</dd>
           <dt>Last provider error</dt><dd>{config.lastProviderError ? `${config.lastProviderError} (${dateTime(config.lastProviderErrorAt)})` : 'None'}</dd>
         </dl>
-        {urls ? rows.map(([label, v]) => (
-          <div key={label}>
-            <div className="mc-muted" style={{ fontSize: 12.5, marginBottom: 4 }}>{label}</div>
-            <div className="mc-row" style={{ flexWrap: 'nowrap' }}>
-              <input className="mc-input" readOnly value={v} onFocus={e => e.target.select()} style={{ fontSize: 12 }} aria-label={label} />
-              <Button onClick={() => copy(v)} aria-label={`Copy ${label}`}><Copy size={15} /></Button>
+        {urls ? (
+          <details className="mc-telephony-urls">
+            <summary>Webhook addresses for the Exotel call flow ({rows.length})</summary>
+            <div className="mc-stack" style={{ gap: 12, marginTop: 12 }}>
+              {rows.map(([label, v]) => (
+                <div key={label}>
+                  <div className="mc-muted" style={{ fontSize: 12.5, marginBottom: 4 }}>{label}</div>
+                  <div className="mc-row" style={{ flexWrap: 'nowrap' }}>
+                    <input className="mc-input" readOnly value={v} onFocus={e => e.target.select()} style={{ fontSize: 12 }} aria-label={label} />
+                    <Button onClick={() => copy(v)} aria-label={`Copy ${label}`}><Copy size={15} /></Button>
+                  </div>
+                </div>
+              ))}
+              <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>These addresses contain a secret token. Keep them private.</p>
             </div>
-          </div>
-        )) : <p className="mc-dock-warn" style={{ margin: 0 }}>Set PUBLIC_URL on the server (the public https address of this app) to get the webhook URLs Exotel needs.</p>}
-        <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>These URLs contain a secret token. Keep them private. Each employee also needs a mobile number on their account: Exotel rings it for every call.</p>
+          </details>
+        ) : <p className="mc-dock-warn" style={{ margin: 0 }}>Set PUBLIC_URL on the server (the public https address of this app) to get the webhook URLs Exotel needs.</p>}
+        <p className="mc-muted" style={{ margin: 0, fontSize: 12.5 }}>Each employee needs a mobile number on their account: Exotel rings it for every call.</p>
       </div>
     </Panel>
   );

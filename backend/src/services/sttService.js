@@ -2,11 +2,29 @@ import axios from 'axios';
 import FormData from 'form-data';
 import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
+import { groqSttConfigured, groqTranscribe } from './localVoice.js';
+
+// After ElevenLabs fails, skip it for a while so callers do not wait for a refusal on every turn.
+const ELEVEN_COOL_OFF_MS = 10 * 60 * 1000;
+let elevenSttDownUntil = 0;
 
 /**
- * Convert audio buffer to text using ElevenLabs STT
+ * Speech to text: ElevenLabs first, then Groq Whisper (same key as the language model) when ElevenLabs is
+ * not set up or refuses.
  */
 export async function transcribeAudio(audioBuffer, contentType = 'audio/webm') {
+  if (config.elevenlabs.sttConfigured && Date.now() >= elevenSttDownUntil) {
+    try { return await elevenTranscribe(audioBuffer, contentType); }
+    catch (err) { if (!groqSttConfigured()) throw err; elevenSttDownUntil = Date.now() + ELEVEN_COOL_OFF_MS; logger.warn('ARIA hearing: ElevenLabs refused, using Groq Whisper for the next 10 minutes'); }
+  }
+  if (groqSttConfigured()) {
+    try { return await groqTranscribe(audioBuffer, contentType); }
+    catch (err) { const msg = err.response?.data?.error?.message || err.message; logger.error(`STT (Groq) error: ${msg}`); throw Object.assign(new Error(`STT failed: ${msg}`), { code: 'STT_ERROR' }); }
+  }
+  throw Object.assign(new Error('Speech to text is not configured. Set ELEVEN_API_KEY, or use Groq as the language model.'), { code: 'STT_NOT_CONFIGURED' });
+}
+
+async function elevenTranscribe(audioBuffer, contentType) {
   if (!config.elevenlabs.sttConfigured) {
     throw Object.assign(new Error('ElevenLabs STT not configured. Set ELEVEN_API_KEY in .env'), { code: 'STT_NOT_CONFIGURED' });
   }

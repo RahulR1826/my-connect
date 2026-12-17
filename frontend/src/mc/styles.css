@@ -161,7 +161,7 @@
 .mc-ext { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; }
 .mc-ext small { font-weight: 400; color: var(--muted); font-size: 12px; }
 
-.mc-content { padding: 30px 36px 56px; max-width: 1340px; width: 100%; }
+.mc-content { padding: 30px 36px 56px; max-width: 1600px; width: 100%; margin: 0 auto; }
 
 /* ── Page header ─────────────────────────────────────────────────────────── */
 .mc-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 22px; flex-wrap: wrap; }
@@ -1238,3 +1238,70 @@ button.mc-check.is-on { background: var(--good); border-color: var(--good); curs
 .mc-keypad button { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1; }
 .mc-keypad-sub { font-size: 10.5px; color: #9fb0ff; max-width: 90%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mc-dock-menu { margin: 2px 0 0; font-size: 12.5px; font-weight: 600; color: var(--line); }
+
+/* ── AI studio pages (campaigns, voice agent, insights) in the MY CONNECT look ──
+   These pages come from the ARIA prototype. Scoped to .mc-legacy so nothing else changes. */
+.mc-root .mc-legacy { color: var(--ink); }
+.mc-root .mc-legacy .vi-eyebrow,
+.mc-root .mc-legacy .vi-heading-dot { display: none; }
+.mc-root .mc-legacy .vi-page-heading h1 { font-family: var(--display); font-size: 28px; line-height: 1.15; letter-spacing: -0.02em; color: var(--ink); }
+.mc-root .mc-legacy .vi-page-heading p { color: var(--muted); font-size: 14.5px; }
+.mc-root .mc-legacy .vi-panel,
+.mc-root .mc-legacy .vi-metric,
+.mc-root .mc-legacy .card { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--r-panel); box-shadow: var(--shadow-panel); }
+.mc-root .mc-legacy .vi-metric-label { color: var(--muted); }
+.mc-root .mc-legacy .vi-metric-label > span { background: var(--line-wash); color: var(--line); }
+.mc-root .mc-legacy .vi-metric strong { color: var(--ink); }
+.mc-root .mc-legacy .vi-metric p { color: var(--muted); }
+.mc-root .mc-legacy .vi-metric-rule { background: linear-gradient(90deg, var(--line) 28%, var(--rule-soft) 28%); opacity: .7; }
+.mc-root .mc-legacy .vi-insights-note,
+.mc-root .mc-legacy .vi-aria-card,
+.mc-root .mc-legacy .vi-campaign-context { background: var(--line-wash); border-color: #d5dbfb; color: var(--ink-2); }
+.mc-root .mc-legacy .vi-aria-card h2,
+.mc-root .mc-legacy .vi-insights-note h2 { color: var(--ink); }
+.mc-root .mc-legacy .vi-button-dark,
+.mc-root .mc-legacy .btn-primary,
+.mc-root .mc-legacy .vi-aria-card .vi-button { background: var(--line); color: #fff; border-color: var(--line); }
+.mc-root .mc-legacy .vi-button-dark:hover,
+.mc-root .mc-legacy .btn-primary:hover { background: var(--line-strong); }
+.mc-root .mc-legacy .vi-button-outline { background: var(--panel); border-color: var(--rule); color: var(--ink-2); }
+.mc-root .mc-legacy .vi-pill { background: var(--surface); color: var(--muted); }
+.mc-root .mc-legacy .vi-progress-track { background: var(--rule-soft); }
+.mc-root .mc-legacy .vi-progress-track > i { background: var(--line); }
+.mc-root .mc-legacy .vi-field input,
+.mc-root .mc-legacy .vi-field select,
+.mc-root .mc-legacy .vi-field textarea { background: var(--panel); border-color: var(--rule); color: var(--ink); }
+.mc-root .mc-legacy .vi-field input:focus,
+.mc-root .mc-legacy .vi-field select:focus,
+.mc-root .mc-legacy .vi-field textarea:focus { outline: 2px solid var(--line-wash); border-color: var(--line); }
+.mc-root .mc-legacy .vi-contact-avatar,
+.mc-root .mc-legacy .vi-avatar-green,
+.mc-root .mc-legacy .vi-ready-icon { background: var(--line-wash); color: var(--line); }
+.mc-root .mc-legacy .vi-orb,
+.mc-root .mc-legacy .vi-aria-card-orb { background: radial-gradient(circle at 30% 25%, #8f9cf0 0%, #4a58dd 45%, #1f2a8f 100%); color: #fff; }
+.mc-root .mc-legacy .vi-waveform i { background: var(--line); }
+.mc-root .mc-legacy .vi-waveform i:nth-child(4n) { background: var(--signal); }
+.mc-root .mc-legacy .text-primary-600,
+.mc-root .mc-legacy .text-primary-700,
+.mc-root .mc-legacy .text-violet-600,
+.mc-root .mc-legacy .text-blue-600 { color: var(--line); }
+.mc-root .mc-legacy .bg-primary-500,
+.mc-root .mc-legacy .bg-primary-600 { background-color: var(--line); }
+.mc-root .mc-legacy .ring-primary-500 { --tw-ring-color: var(--line); }
+.mc-root .mc-legacy .vi-panel-heading h2 { color: var(--ink); }
+.mc-root .mc-legacy .vi-panel-heading p,
+.mc-root .mc-legacy .vi-chart-legend span,
+.mc-root .mc-legacy .vi-field,
+.mc-root .mc-legacy .vi-field small,
+.mc-root .mc-legacy .vi-outcome-list span,
+.mc-root .mc-legacy .vi-donut-center span,
+.mc-root .mc-legacy .vi-empty p { color: var(--muted); }
+.mc-root .mc-legacy .vi-chart-legend strong,
+.mc-root .mc-legacy .vi-outcome-list strong,
+.mc-root .mc-legacy .vi-donut-center strong { color: var(--ink); }
+.mc-root .mc-legacy .vi-insights-note p,
+.mc-root .mc-legacy .vi-insights-note span,
+.mc-root .mc-legacy .vi-insights-note svg { color: var(--ink-2); }
+.mc-root .mc-telephony-urls { border: 1px solid var(--rule); border-radius: var(--r-control); padding: 10px 12px; background: var(--surface); }
+.mc-root .mc-telephony-urls > summary { cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--ink-2); list-style-position: inside; }
+.mc-root .mc-telephony-urls > summary:focus-visible { outline: 2px solid var(--line); outline-offset: 2px; border-radius: 4px; }

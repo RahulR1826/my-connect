@@ -357,7 +357,7 @@ export default function LiveCall() {
     <div className="vi-page vi-studio-page space-y-4 animate-fade-in">
       <div className="vi-page-heading"><div><div className="vi-eyebrow">MEET YOUR CONVERSATION PARTNER</div><h1>Browser studio<span className="vi-heading-dot">.</span></h1><p>Try a conversation with ARIA. Speak naturally, or type to explore.</p></div><span className="vi-pill">No phone call placed</span></div>
 
-      <label className="vi-field">Campaign knowledge<select value={campaignId} onChange={e=>setCampaignId(e.target.value)} disabled={isLive||callState===CALL_STATES.CONNECTING}><option value="">NexusCall general demo</option>{campaigns.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><small>Test with the selected campaign's saved business details and FAQs. Confirming an automatic callback schedules a real Twilio call to this customer's phone number.</small></label>
+      <label className="vi-field">Campaign knowledge<select value={campaignId} onChange={e=>setCampaignId(e.target.value)} disabled={isLive||callState===CALL_STATES.CONNECTING}><option value="">General demo (no campaign)</option>{campaigns.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><small>Test with the selected campaign's saved business details and FAQs. Confirming an automatic callback schedules a real Twilio call to this customer's phone number.</small></label>
       {/* Top Header & Customer Selector Bar */}
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -689,7 +689,7 @@ export default function LiveCall() {
             <span className="text-xs font-bold text-slate-400 uppercase tracking-wider block">Telecalling Specs</span>
             <div className="flex justify-between">
               <span>Agent:</span>
-              <strong className="text-slate-700">Aria (NexusCall)</strong>
+              <strong className="text-slate-700">ARIA (MY CONNECT)</strong>
             </div>
             <div className="flex justify-between">
               <span>Voice Synthesis:</span>
@@ -697,7 +697,7 @@ export default function LiveCall() {
             </div>
             <div className="flex justify-between">
               <span>Persistence:</span>
-              <strong className="text-slate-700">SQLite (Local)</strong>
+              <strong className="text-slate-700">MySQL 8</strong>
             </div>
             <div className="flex justify-between">
               <span>Mode:</span>

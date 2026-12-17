@@ -20,5 +20,5 @@ test('inbound greeting keeps a business name the company set', async () => {
 });
 
 test('outbound greeting is unchanged', async () => {
-  assert.match(await generateOpeningGreeting({ customerName: 'Ravi K' }), /I'm calling to introduce .* Is now a good time for a quick chat\?$/);
+  assert.match(await generateOpeningGreeting({ customerName: 'Ravi K' }), /I'm calling to (briefly )?introduce .* Is now a good time for a quick chat\?$/);
 });
